@@ -206,3 +206,4 @@ yarn-debug.log
 .lock-waf
 waf-*
 .vscode/settings.json.backup
+.sesskey
