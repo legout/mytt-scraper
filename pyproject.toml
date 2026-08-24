@@ -19,6 +19,11 @@ web = [
     "starhtml>=0.5.0",
     "starui>=0.1.0",
 ]
+# Browser-TLS-impersonating HTTP client (curl_cffi backend) — used by the
+# throttled scrape client to look like a real browser to mytischtennis.de.
+fastreq = [
+    "fastreq[curl]>=3.2.0",
+]
 
 [project.scripts]
 mytt-scraper = "scripts.main:main"

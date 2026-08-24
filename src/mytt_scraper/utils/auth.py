@@ -1,152 +1,178 @@
-"""Authentication utilities for mytt_scraper"""
+"""Authentication utilities for mytt_scraper.
+
+Login flow (verified 2026-08 against mytischtennis.de):
+
+- ``POST /login`` requires an ``xsrf`` token (embedded in the form HTML),
+  email, password, and a Private Captcha solution.
+- The captcha is a *proof-of-work* widget (``private-captcha`` web component,
+  self-hosted at api.captcha.mytischtennis.de) that auto-solves in the
+  browser once the form receives focus — no human interaction needed.
+- The solution is written to a hidden input named after ``data-solution-field``
+  (currently ``captcha``).
+
+Strategy: browser is used for login only. The resulting storage state
+(cookies) is persisted via :mod:`mytt_scraper.session_store` and reused by
+the throttled requests client until it expires.
+"""
 
 import asyncio
-from typing import Dict, Any
+import json
+from typing import Any
+
 from playwright.async_api import async_playwright
 
-from ..config import (
-    BROWSER_CONTEXT,
-    BROWSER_ARGS,
-    LOGIN_URL,
-    LOGIN_SELECTORS,
-    LOGIN_BUTTON_SELECTORS,
-)
+from ..config import BROWSER_CONTEXT, LOGIN_URL
+from ..session_store import save_storage_state
+
+# Wait budget for the private-captcha widget to finish its proof-of-work.
+CAPTCHA_SOLVE_TIMEOUT_SECONDS = 30
+
+
+async def _wait_for_captcha_solution(page: Any, timeout_s: int) -> bool:
+    """Wait until the hidden captcha solution field has a non-empty value.
+
+    Returns True if a solution appeared (or no captcha field exists),
+    False on timeout.
+    """
+    async def solved() -> bool:
+        return await page.evaluate(
+            """() => {
+                const el = document.querySelector('input[name="captcha"]');
+                // No captcha field on this page variant -> treat as solved.
+                return !el || (el.value && el.value.length > 0);
+            }"""
+        )
+
+    deadline = asyncio.get_event_loop().time() + timeout_s
+    while asyncio.get_event_loop().time() < deadline:
+        try:
+            if await solved():
+                return True
+        except Exception:
+            pass  # page navigating; retry
+        await asyncio.sleep(0.5)
+    return False
+
+
+def _extract_error(page: Any) -> str | None:
+    """Best-effort extraction of a server-side error message from the page."""
+    try:
+        text = page.evaluate(
+            """() => {
+                const box = document.querySelector('[role="alert"], .error, .text-error');
+                return box ? box.textContent.trim() : null;
+            }"""
+        )
+        return text or None
+    except Exception:
+        return None
 
 
 async def login_with_playwright(
     username: str,
     password: str,
     headless: bool = True,
-    session_cookies: Dict[str, Any] = None
-) -> bool:
-    """
-    Login to mytischtennis.de using Playwright.
+    storage_state_path: Any | None = None,
+) -> dict[str, Any] | None:
+    """Perform an interactive-quality browser login and export the session.
+
+    Focuses the login form so the Private Captcha widget auto-starts solving,
+    waits for the proof-of-work solution, then submits.
 
     Args:
-        username: Email/username for login
-        password: Password for login
-        headless: Whether to run browser in headless mode
-        session_cookies: Optional existing session cookies dict
+        username: Email/username for login.
+        password: Password for login.
+        headless: Run without a visible window.
+        storage_state_path: Where to persist the exported storage state.
+            Defaults to ``session_store.DEFAULT_SESSION_PATH``.
 
     Returns:
-        True if login successful, False otherwise
+        The storage-state dict (cookies + origins) on success, None on failure.
     """
     print(f"Logging in as {username}...")
-    if headless:
-        print("Running in headless mode (captcha will be handled automatically)")
-    else:
-        print("Running in headed mode - you'll see the browser window")
-
     async with async_playwright() as p:
-        # Launch browser
-        browser = await p.chromium.launch(
-            headless=headless,
-            args=BROWSER_ARGS if not headless else []
-        )
-
-        # Create a new browser context with realistic user agent
+        browser = await p.chromium.launch(headless=headless)
         context = await browser.new_context(**BROWSER_CONTEXT)
-
         page = await context.new_page()
 
         try:
-            # Navigate to login page
             print(f"Navigating to {LOGIN_URL}...")
-            await page.goto(LOGIN_URL, wait_until='networkidle', timeout=30000)
+            await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30000)
+            # React-router hydration: the private-captcha web component mounts late.
+            await page.wait_for_selector("form input[name='email']", timeout=15000)
 
-            print("Page loaded, waiting for login form...")
+            print("Filling credentials and focusing form (starts captcha PoW)...")
+            await page.fill("form input[name='email']", username)
+            await page.fill("form input[name='password']", password)
 
-            # Wait for email input field
-            await page.wait_for_selector(LOGIN_SELECTORS[0], timeout=10000)
+            print(f"Waiting up to {CAPTCHA_SOLVE_TIMEOUT_SECONDS}s for captcha proof-of-work...")
+            solved = await _wait_for_captcha_solution(page, CAPTCHA_SOLVE_TIMEOUT_SECONDS)
+            if not solved:
+                print("✗ Captcha did not solve in time — not submitting.")
+                await browser.close()
+                return None
 
-            # Fill in credentials
-            print("Filling in credentials...")
-            await page.fill(LOGIN_SELECTORS[0], username)
-            await page.fill(LOGIN_SELECTORS[1], password)
-
-            # Wait a moment to simulate human behavior
-            await asyncio.sleep(1)
-
-            # Handle checkbox captcha if present
+            print("Captcha solved, submitting...")
+            await page.click("form button[type='submit']")
             try:
-                print("Checking for captcha checkbox...")
-                captcha_checkbox = page.locator('input[type="checkbox"], .captcha-checkbox, [role="checkbox"]').first
-                if await captcha_checkbox.is_visible(timeout=2000):
-                    print("Found captcha checkbox, clicking it...")
-                    await captcha_checkbox.click()
-                    await asyncio.sleep(2)  # Wait for verification
-            except Exception as e:
-                print(f"No captcha checkbox found or already verified: {e}")
+                await page.wait_for_load_state("networkidle", timeout=20000)
+            except Exception:
+                pass
 
-            # Find and click the login/submit button
-            print("Looking for login button...")
-            login_clicked = False
+            current_url = str(page.url)
+            print(f"URL after submit: {current_url}")
 
-            for selector in LOGIN_BUTTON_SELECTORS:
-                try:
-                    button = page.locator(selector).first
-                    if await button.is_visible(timeout=1000):
-                        print(f"Clicking login button with selector: {selector}")
-                        await button.click()
-                        login_clicked = True
-                        break
-                except:
-                    continue
-
-            if not login_clicked:
-                print("Warning: Could not find login button, trying Enter key...")
-                await page.keyboard.press('Enter')
-
-            # Wait for navigation after login
-            print("Waiting for login to complete...")
-            await page.wait_for_load_state('networkidle', timeout=15000)
-
-            # Check current URL to verify login success
-            current_url = page.url
-            print(f"Current URL after login: {current_url}")
-
-            # Wait a bit more to ensure cookies are set
-            await asyncio.sleep(2)
-
-            # Extract all cookies from the browser session
             cookies = await context.cookies()
-            print(f"Extracted {len(cookies)} cookies")
+            state = {
+                "cookies": cookies,
+                "origins": [],
+                "mytt_saved_at": __import__("time").time(),
+            }
 
-            # Update session cookies dict if provided
-            if session_cookies is not None:
-                for cookie in cookies:
-                    session_cookies[cookie['name']] = cookie['value']
+            # Success heuristic: unauthenticated logins bounce to /?status=unauthenticated
+            if "status=unauthenticated" in current_url:
+                error = _extract_error(page)
+                print(f"✗ Login failed ({error or 'redirected to unauthenticated page'})")
+                await browser.close()
+                return None
+
+            if not cookies:
+                print("✗ No cookies set after login")
+                await browser.close()
+                return None
+
+            auth_cookies = [
+                c
+                for c in cookies
+                if any(k in str(c.get("name", "")).lower() for k in ("session", "auth", "token"))
+            ]
+            print(f"✓ Login succeeded — {len(cookies)} cookies ({len(auth_cookies)} auth-related)")
+
+            if storage_state_path is not None:
+                save_storage_state(state, storage_state_path)
+                print(f"Session saved to {storage_state_path}")
+            else:
+                save_storage_state(state)
 
             await browser.close()
-
-            # Verify login by checking if we have auth cookies
-            auth_cookies = [c for c in cookies if any(key in c['name'].lower() for key in ['session', 'auth', 'token', 'xsrf'])]
-            print(f"Found {len(auth_cookies)} authentication-related cookies")
-
-            if len(cookies) > 0:
-                print("✓ Login appears successful!")
-                return True
-            else:
-                print("✗ Login may have failed - no cookies extracted")
-                return False
+            return state
 
         except Exception as e:
             print(f"✗ Error during login: {e}")
-            await browser.close()
-            return False
+            try:
+                await browser.close()
+            except Exception:
+                pass
+            return None
 
 
-def login(username: str, password: str, headless: bool = True, session_cookies: Dict[str, Any] = None) -> bool:
-    """
-    Synchronous wrapper for async login.
+def login(username: str, password: str, headless: bool = True, **kwargs: Any) -> bool:
+    """Synchronous wrapper: login and persist the session storage state."""
+    state = asyncio.run(login_with_playwright(username, password, headless=headless))
+    return state is not None
 
-    Args:
-        username: Email/username for login
-        password: Password for login
-        headless: Whether to run browser in headless mode
-        session_cookies: Optional existing session cookies dict
 
-    Returns:
-        True if login successful, False otherwise
-    """
-    return asyncio.run(login_with_playwright(username, password, headless, session_cookies))
+def load_json(path: str) -> dict:
+    """Small helper used by scripts/tests to inspect a saved state file."""
+    with open(path) as f:
+        return json.load(f)

@@ -207,3 +207,6 @@ yarn-debug.log
 waf-*
 .vscode/settings.json.backup
 .sesskey
+
+# Live mytt session storage (contains auth tokens - never commit)
+.mytt-session/

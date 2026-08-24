@@ -106,16 +106,13 @@ class LoginScreen(Screen):
         self._update_status("[yellow]🌐 Connecting to mytischtennis.de...[/]")
 
         try:
-            # Create a temporary cookie jar to capture cookies
-            from requests.cookies import RequestsCookieJar
-            temp_jar = RequestsCookieJar()
-
-            # Run the async login function with cookie capture
-            result = await login_with_playwright(username, password, headless=True, session_cookies=temp_jar)
+            # Browser login; persists a reusable storage state on disk
+            result = await login_with_playwright(username, password, headless=True)
 
             if result:
-                # Convert cookie jar to dict for returning
-                cookies_dict = {cookie.name: cookie.value for cookie in temp_jar}
+                cookies_dict = {
+                    c.get("name", ""): c.get("value", "") for c in result.get("cookies", [])
+                }
                 return {'success': True, 'cookies': cookies_dict}
             else:
                 return {'success': False, 'cookies': {}}
@@ -326,15 +323,23 @@ class MainMenuScreen(Screen):
         self._update_status("[yellow]🌐 Logging in and fetching data...[/]")
 
         try:
-            # Login first using async login (can't use asyncio.run inside running event loop)
-            login_success = await login_with_playwright(
-                scraper.username,
-                scraper.password,
-                headless=scraper.headless,
-                session_cookies=scraper.session.cookies
-            )
-            if not login_success:
+            # Reuse persisted session if fresh; browser-login only on expiry
+            from ..session_store import DEFAULT_SESSION_PATH, load_storage_state, to_cookie_jar, is_fresh
+
+            state = load_storage_state(DEFAULT_SESSION_PATH)
+            if not is_fresh(state):
+                self._update_status("[yellow]🔐 Browser login (captcha auto-solve)...[/]")
+                state = await login_with_playwright(
+                    scraper.username,
+                    scraper.password,
+                    headless=scraper.headless,
+                )
+            if not state:
                 return {"success": False, "error": "Login failed"}
+
+            # Seed the scraper's requests session with the stored cookies
+            for name, value in to_cookie_jar(state).items():
+                scraper.session.cookies.set(name, value)
 
             self._update_status("[yellow]🌐 Fetching data from server...[/]")
 
@@ -409,15 +414,22 @@ class MainMenuScreen(Screen):
         self._update_status("[yellow]🌐 Logging in and fetching data...[/]")
 
         try:
-            # Login first using async login (can't use asyncio.run inside running event loop)
-            login_success = await login_with_playwright(
-                scraper.username,
-                scraper.password,
-                headless=scraper.headless,
-                session_cookies=scraper.session.cookies
-            )
-            if not login_success:
+            # Reuse persisted session if fresh; browser-login only on expiry
+            from ..session_store import DEFAULT_SESSION_PATH, load_storage_state, to_cookie_jar, is_fresh
+
+            state = load_storage_state(DEFAULT_SESSION_PATH)
+            if not is_fresh(state):
+                self._update_status("[yellow]🔐 Browser login (captcha auto-solve)...[/]")
+                state = await login_with_playwright(
+                    scraper.username,
+                    scraper.password,
+                    headless=scraper.headless,
+                )
+            if not state:
                 return {"success": False, "error": "Login failed"}
+
+            for name, value in to_cookie_jar(state).items():
+                scraper.session.cookies.set(name, value)
 
             self._update_status(f"[yellow]🌐 Fetching profile for {user_id}...[/]")
 
@@ -698,18 +710,22 @@ class SearchScreen(Screen):
 
                 # Check if we have cookies (already logged in)
                 if not scraper.session.cookies:
-                    # Need to login first - use async version directly
+                    # Need to login first - reuse stored session or browser login
                     self._update_status("[yellow]🔐 Logging in...[/]")
-                    self._log_debug("No cookies, calling login_with_playwright() directly")
+                    from ..session_store import DEFAULT_SESSION_PATH, load_storage_state, to_cookie_jar, is_fresh
 
-                    # Import and call async login directly (we're already in async context)
-                    from ..utils.auth import login_with_playwright
-                    login_success = await login_with_playwright(
-                        scraper.username,
-                        scraper.password,
-                        scraper.headless,
-                        scraper.session.cookies
-                    )
+                    state = load_storage_state(DEFAULT_SESSION_PATH)
+                    if not is_fresh(state):
+                        self._log_debug("No fresh session, calling login_with_playwright() directly")
+                        state = await login_with_playwright(
+                            scraper.username,
+                            scraper.password,
+                            scraper.headless,
+                        )
+                    if state:
+                        for name, value in to_cookie_jar(state).items():
+                            scraper.session.cookies.set(name, value)
+                    login_success = bool(state)
 
                     if not login_success:
                         self._update_status("[red]❌ Login failed. Cannot search.[/]")
@@ -1077,13 +1093,18 @@ class BatchFetchScreen(Screen):
         self._log_message("[yellow]🔐 Logging in...[/]")
 
         try:
-            login_success = await login_with_playwright(
-                scraper.username,
-                scraper.password,
-                headless=scraper.headless,
-                session_cookies=scraper.session.cookies
-            )
-            if not login_success:
+            # Reuse persisted session if fresh; browser-login only on expiry
+            from ..session_store import DEFAULT_SESSION_PATH, load_storage_state, to_cookie_jar, is_fresh
+
+            state = load_storage_state(DEFAULT_SESSION_PATH)
+            if not is_fresh(state):
+                self._log_message("[yellow]🔐 Browser login (captcha auto-solve)...[/]")
+                state = await login_with_playwright(
+                    scraper.username,
+                    scraper.password,
+                    headless=scraper.headless,
+                )
+            if not state:
                 self._log_message("[red]❌ Login failed[/]")
                 return {
                     "success": False,
@@ -1091,6 +1112,9 @@ class BatchFetchScreen(Screen):
                     "success_count": 0,
                     "failure_count": len(self._players),
                 }
+
+            for name, value in to_cookie_jar(state).items():
+                scraper.session.cookies.set(name, value)
         except Exception as e:
             self._log_message(f"[red]❌ Login error: {e}[/]")
             return {

@@ -16,6 +16,7 @@ from .config import (
     API_HEADERS,
     TABLES_DIR_NAME,
 )
+from .http_client import MyTTHttpClient
 from .utils import parse_multipart_json, extract_flat_tables as _extract_flat_tables
 from .utils.table_extractor import (
     extract_club_info_table,
@@ -52,8 +53,27 @@ class MyTischtennisScraper:
         self.tables_dir.mkdir(exist_ok=True)
 
     def login(self) -> bool:
-        """Login to mytischtennis.de"""
-        return login(self.username, self.password, self.headless, self.session.cookies)
+        """Login to mytischtennis.de (browser, Private Captcha auto-solve).
+
+        The resulting session is persisted to disk and reused; only call
+        this when no fresh stored session exists.
+        """
+        return login(self.username, self.password, self.headless)
+
+    def ensure_session(self) -> bool:
+        """Reuse the persisted session if fresh, otherwise browser-login once."""
+        from .session_store import DEFAULT_SESSION_PATH, load_storage_state, is_fresh
+
+        state = load_storage_state(DEFAULT_SESSION_PATH)
+        if is_fresh(state):
+            print("✓ Reusing persisted session (no login needed)")
+            return True
+        print("No fresh session — running browser login...")
+        return self.login()
+
+    def http_client(self) -> MyTTHttpClient:
+        """Throttled, TLS-impersonating client seeded with the stored cookies."""
+        return MyTTHttpClient()
 
     def fetch_data(self, url: str, description: str):
         """

@@ -151,22 +151,24 @@ def register(app: StarHTML) -> None:
                 yield _sse_signal(auth_status="authenticating", auth_error="")
                 
                 try:
-                    # Prepare cookie storage for Playwright session
-                    playwright_cookies: dict[str, Any] = {}
-                    
-                    # Call async login directly (login_with_playwright is already async)
-                    login_success = await login_with_playwright(
-                        username, 
-                        password, 
-                        headless=True, 
-                        session_cookies=playwright_cookies
+                    # Run browser login; exports + persists a storage state
+                    state = await login_with_playwright(
+                        username,
+                        password,
+                        headless=True,
                     )
-                    
+                    login_success = state is not None
+
                     if login_success:
                         # Create session for authenticated user with cookies
+                        cookies: dict[str, Any] = {
+                            c.get("name", ""): c.get("value", "")
+                            for c in (state or {}).get("cookies", [])
+                            if c.get("name")
+                        }
                         session = session_store.create_session({
                             "username": username,
-                            "cookies": playwright_cookies,
+                            "cookies": cookies,
                         })
                         
                         # Signal success with session info
