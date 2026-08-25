@@ -54,11 +54,60 @@ class PlayerSearcher(MyTischtennisScraper):
 
         players: list[dict[str, Any]] = []
         try:
+            import asyncio
+
+            in_loop = False
+            try:
+                asyncio.get_running_loop()
+                in_loop = True
+            except RuntimeError:
+                pass
+            if in_loop:
+                raise RuntimeError(
+                    "search_players() cannot be called from a running event "
+                    "loop; use asearch_players() instead"
+                )
             for page in range(1, max_pages + 1):
                 data = {"query": query, "page": str(page), "pagesize": str(pagesize)}
                 response = asyncio.run(
-                    client._request_raw(search_url, method="POST", data=data)
+                    client.request(search_url, method="POST", data=data)
                 )
+                if response is None or response.status_code != 200:
+                    if page == 1:
+                        status = response.status_code if response else "error"
+                        print(f"  Search failed ({status})")
+                    break
+                result = response.json_data or {}
+                items = result.get("results") or []
+                if not items:
+                    break
+                for item in items:
+                    player = self._parse_search_api_player(item)
+                    if player:
+                        players.append(player)
+                if len(items) < pagesize:
+                    break  # last page
+
+            print(f"✓ Found {len(players)} player(s) via search API")
+        except Exception as e:
+            print(f"  Search error: {e}")
+        return players
+
+    async def asearch_players(
+        self,
+        query: str,
+        pagesize: int = 20,
+        max_pages: int = 1,
+    ) -> list[dict[str, Any]]:
+        """Async variant of :meth:`search_players` for TUI workers."""
+        search_url = SEARCH_PLAYERS_ENDPOINT
+        client = self.http_client()
+
+        players: list[dict[str, Any]] = []
+        try:
+            for page in range(1, max_pages + 1):
+                data = {"query": query, "page": str(page), "pagesize": str(pagesize)}
+                response = await client.request(search_url, method="POST", data=data)
                 if response is None or response.status_code != 200:
                     if page == 1:
                         status = response.status_code if response else "error"

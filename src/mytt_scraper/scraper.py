@@ -76,7 +76,10 @@ class MyTischtennisScraper:
 
     def fetch_data(self, url: str, description: str):
         """
-        Fetch data from a given URL via the throttled impersonated client.
+        Fetch data from a given URL (blocking; safe outside an event loop).
+
+        For TUI/async contexts use :meth:`afetch_data` instead — calling
+        this from a running event loop raises ``RuntimeError``.
 
         Args:
             url: URL to fetch from
@@ -86,27 +89,62 @@ class MyTischtennisScraper:
             Tuple of (parsed_data, remaining_text)
 
         Raises:
-            CaptchaBlocked: if mytt serves a captcha/challenge page
-                (propagated so callers stop instead of hammering).
+            CaptchaBlocked: if mytt serves a captcha/challenge page.
         """
-        print(f"\nFetching: {description}")
-
         import asyncio
 
         try:
-            response = asyncio.run(self.http_client().get(url, description))
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass  # no running loop -> blocking path is fine
+        else:
+            raise RuntimeError(
+                "fetch_data() cannot be called from a running event loop; "
+                "use await afetch_data() instead"
+            )
+
+        print(f"\nFetching: {description}")
+        response = asyncio.run(self.http_client().get(url, description))
+        return self._parse_fetch_response(response, url)
+
+    async def afetch_data(self, url: str, description: str):
+        """Async variant of :meth:`fetch_data` for TUI workers."""
+        print(f"\nFetching: {description}")
+        response = await self.http_client().get(url, description)
+        return self._parse_fetch_response(response, url)
+
+    @staticmethod
+    def _parse_fetch_response(response, url: str):
+        """Shared response handling for fetch_data / afetch_data."""
+        from .http_client import CaptchaBlocked
+
+        try:
             if response is None:
                 return None, None
             if response.status_code != 200:
                 print(f"✗ Request failed with status {response.status_code}")
                 return None, None
-
             data, remaining = parse_multipart_json(response.text)
             print("✓ Successfully fetched and parsed data")
             return data, remaining
+        except CaptchaBlocked:
+            raise
         except Exception as e:
             print(f"✗ Error fetching data: {e}")
             raise
+
+    async def afetch_own_community(self):
+        """Fetch own community/profile data (async)."""
+        return await self.afetch_data(OWN_PROFILE_ENDPOINT, "Own community data")
+
+    async def afetch_external_profile(self, user_id: str):
+        """Fetch external profile data (async).
+
+        Args:
+            user_id: User ID to fetch profile for
+        """
+        url = EXTERNAL_PROFILE_ENDPOINT.format(user_id=user_id)
+        return await self.afetch_data(url, f"External profile (user-id: {user_id})")
 
     def fetch_own_community(self):
         """Fetch own community/profile data"""

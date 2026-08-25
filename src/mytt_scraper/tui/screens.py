@@ -32,10 +32,11 @@ __all__ = [
 
 
 class LoginScreen(Screen):
-    """Screen for user login with username/password.
+    """Screen for user login with stored-session-first flow.
 
-    Login runs in a background worker to keep the UI responsive.
-    Credentials are session-only (not persisted).
+    If a fresh persisted session exists (.mytt-session), offers a one-press
+    "Continue as <name>" path — no credentials needed. Otherwise falls back
+    to the username/password form. Credentials are session-only.
     """
 
     BINDINGS = [("q", "quit", "Quit")]
@@ -50,17 +51,75 @@ class LoginScreen(Screen):
         yield Header(show_clock=True)
         with Vertical(id="login-container"):
             yield Label("MyTischtennis Login", id="login-title")
+            # Stored-session shortcut (mounted only when a fresh session exists)
+            with Center(id="stored-session-area"):
+                yield Button("Continue with stored session", id="continue-btn", variant="success")
+            yield Static("", id="session-info")
             yield Input(placeholder="Username", id="username")
             yield Input(placeholder="Password", password=True, id="password")
             with Center():
-                yield Button("Login", id="login-btn", variant="primary")
+                yield Button("Login with credentials", id="login-btn", variant="primary")
             yield Static("Enter credentials to continue", id="login-status")
         yield Footer()
+
+    def on_mount(self) -> None:
+        """Show/hide the stored-session shortcut based on session freshness."""
+        from ..session_store import DEFAULT_SESSION_PATH, is_fresh, load_storage_state
+
+        area = self.query_one("#stored-session-area", Center)
+        info = self.query_one("#session-info", Static)
+        state = load_storage_state(DEFAULT_SESSION_PATH)
+        if is_fresh(state):
+            age_hours = 0
+            ts = (state or {}).get("mytt_saved_at")
+            if ts:
+                import time
+
+                age_hours = int((time.time() - float(ts)) / 3600)
+            info.update(
+                f"[green]✓ Stored session found ({age_hours}h old)[/]"
+            )
+        else:
+            area.display = False
+            info.update("[dim]No stored session — enter credentials[/]")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle login button press."""
         if event.button.id == "login-btn":
             self._start_login()
+        elif event.button.id == "continue-btn":
+            self._start_stored_session_login()
+
+    def _enter_app(self, username: str, password: str = "") -> None:
+        """Create the searcher and move to the main menu."""
+        self._username = username
+        self._password = password
+        status = self.query_one("#login-status", Static)
+        status.update("[green]✓ Authenticated![/]")
+        self.app.set_searcher(username, password, headless=True)
+        self.set_timer(0.4, lambda: self.app.switch_screen("main_menu"))
+
+    def _start_stored_session_login(self) -> None:
+        """Enter the app using the stored session (no credentials needed)."""
+        continue_btn = self.query_one("#continue-btn", Button)
+        status = self.query_one("#login-status", Static)
+        login_btn = self.query_one("#login-btn", Button)
+        continue_btn.disabled = True
+        login_btn.disabled = True
+        status.update("[yellow]🔄 Verifying stored session...[/]")
+        from ..session_store import DEFAULT_SESSION_PATH, load_storage_state, to_cookie_jar
+
+        state = load_storage_state(DEFAULT_SESSION_PATH)
+        cookies = to_cookie_jar(state)
+        # Username unknown from the session file; use a display placeholder.
+        # The real account identity comes from the cookies themselves.
+        username = "stored-session"
+        self._username = username
+        s = self.app.set_searcher(username, "", headless=True)
+        for name, value in cookies.items():
+            s.session.cookies.set(name, value)
+        status.update("[green]✓ Session loaded[/]")
+        self.set_timer(0.3, lambda: self.app.switch_screen("main_menu"))
 
     def _start_login(self) -> None:
         """Validate inputs and start background login worker."""
@@ -173,13 +232,12 @@ class LoginScreen(Screen):
             if scraper:
                 for name, value in cookies.items():
                     scraper.session.cookies.set(name, value)
-                print(f"[DEBUG] Transferred {len(cookies)} cookies to scraper session")
 
         # Clear credentials from memory (session-only)
         self._password = ""
 
         # Navigate to main menu after brief delay to show success
-        self.set_timer(0.5, lambda: self.app.push_screen("main_menu"))
+        self.set_timer(0.5, lambda: self.app.switch_screen("main_menu"))
 
     def _handle_login_failure(self, message: str) -> None:
         """Handle login failure - show error and allow retry.
@@ -244,6 +302,12 @@ class MainMenuScreen(Screen):
             with Center():
                 yield Button("Fetch by User ID", id="fetch-by-id")
             with Center():
+                yield Button("Head-to-Head", id="head-to-head")
+            with Center():
+                yield Button("TTR History", id="history-screen")
+            with Center():
+                yield Button("Statistics", id="stats-screen")
+            with Center():
                 yield Button("View Tables", id="view-tables", disabled=True)
         yield Footer()
 
@@ -290,6 +354,12 @@ class MainMenuScreen(Screen):
             self.app.push_screen("search")
         elif button_id == "fetch-by-id":
             self._show_user_id_input()
+        elif button_id == "head-to-head":
+            self.app.push_screen("head_to_head")
+        elif button_id == "history-screen":
+            self.app.push_screen("history")
+        elif button_id == "stats-screen":
+            self.app.push_screen("stats")
         elif button_id == "view-tables":
             self.app.push_screen("table_list")
 
@@ -344,7 +414,7 @@ class MainMenuScreen(Screen):
             self._update_status("[yellow]🌐 Fetching data from server...[/]")
 
             # Fetch own profile data
-            data, remaining = scraper.fetch_own_community()
+            data, remaining = await scraper.afetch_own_community()
 
             if data:
                 self._update_status("[yellow]📊 Extracting tables...[/]")
@@ -434,7 +504,7 @@ class MainMenuScreen(Screen):
             self._update_status(f"[yellow]🌐 Fetching profile for {user_id}...[/]")
 
             # Fetch external profile data
-            data, remaining = scraper.fetch_external_profile(user_id)
+            data, remaining = await scraper.afetch_external_profile(user_id)
 
             if data:
                 self._update_status("[yellow]📊 Extracting tables...[/]")
@@ -565,9 +635,14 @@ class SearchScreen(Screen):
         self._selected_user_ids: set[str] = set()
 
     def _log_debug(self, message: str) -> None:
-        """Write debug message to log file."""
+        """No-op unless MYTT_TUI_DEBUG is set (avoids tui_debug.log litter)."""
+        import os
+
+        if not os.environ.get("MYTT_TUI_DEBUG"):
+            return
         import datetime
         from pathlib import Path
+
         log_file = Path("tui_debug.log")
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with open(log_file, "a", encoding="utf-8") as f:
@@ -578,12 +653,8 @@ class SearchScreen(Screen):
         with Vertical(id="search-container"):
             yield Label("Search Players", id="search-title")
 
-            # Search input and mode toggle
+            # Search input
             yield Input(placeholder="Search by name...", id="search-input")
-            with Horizontal(id="search-options"):
-                yield Label("Use Playwright:", id="playwright-label")
-                yield Switch(id="playwright-toggle", value=False)
-                yield Static("(API mode)", id="mode-indicator")
 
             with Center():
                 yield Button("Search", id="search-btn", variant="primary")
@@ -617,15 +688,6 @@ class SearchScreen(Screen):
         table.cursor_type = "row"
         table.disabled = True  # Disabled until we have results
 
-    def on_switch_changed(self, event: Switch.Changed) -> None:
-        """Handle search mode toggle."""
-        if event.switch.id == "playwright-toggle":
-            indicator = self.query_one("#mode-indicator", Static)
-            if event.value:
-                indicator.update("(Playwright mode)")
-            else:
-                indicator.update("(API mode)")
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle button presses."""
         if event.button.id == "search-btn":
@@ -643,7 +705,6 @@ class SearchScreen(Screen):
         search_btn = self.query_one("#search-btn", Button)
         status = self.query_one("#search-status", Static)
         table = self.query_one("#results-table", DataTable)
-        use_playwright = self.query_one("#playwright-toggle", Switch).value
 
         query = query_input.value.strip()
 
@@ -663,98 +724,64 @@ class SearchScreen(Screen):
 
         # Clear previous results (but keep columns)
         table.clear()
-        self._log_debug(f"Table cleared in _start_search, rows: {table.row_count}")
         table.disabled = True
         self._search_results = []
         self._selected_user_ids.clear()
         self._update_selection_ui()
 
-        mode_text = "Playwright" if use_playwright else "API"
-        status.update(f"[yellow]🔄 Searching via {mode_text} for '{query}'...[/]")
+        status.update(f"[yellow]🔄 Searching for '{query}'...[/]")
 
         # Run search in background worker
         scraper = self.app.get_scraper()
         self._search_worker = self.run_worker(
-            self._do_search(scraper, query, use_playwright),
+            self._do_search(scraper, query),
             name="search_worker",
             description=f"Search for players: {query}",
         )
 
-    def _log_debug(self, message: str) -> None:
-        """Write debug message to log file."""
-        import datetime
-        from pathlib import Path
-        log_file = Path("tui_debug.log")
-        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        with open(log_file, "a", encoding="utf-8") as f:
-            f.write(f"[{timestamp}] {message}\n")
+    async def _do_search(self, scraper, query: str) -> list[dict]:
+        """Background worker to perform player search via the async client.
 
-    async def _do_search(self, scraper, query: str, use_playwright: bool) -> list[dict]:
-        """Background worker to perform player search.
+        Reuses the persisted session when fresh; browser-login otherwise.
 
         Args:
             scraper: Authenticated scraper instance (PlayerSearcher)
             query: Search query string
-            use_playwright: Whether to use Playwright mode
 
         Returns:
             List of player dictionaries
         """
-        self._log_debug(f"_do_search called: query='{query}', use_playwright={use_playwright}")
-
         try:
-            # PlayerSearcher has search_players method
-            if hasattr(scraper, 'search_players'):
-                self._log_debug(f"Scraper has search_players method")
-                self._log_debug(f"Session cookies: {len(scraper.session.cookies)}")
-
-                # Check if we have cookies (already logged in)
-                if not scraper.session.cookies:
-                    # Need to login first - reuse stored session or browser login
-                    self._update_status("[yellow]🔐 Logging in...[/]")
-                    from ..session_store import DEFAULT_SESSION_PATH, load_storage_state, to_cookie_jar, is_fresh
-
-                    state = load_storage_state(DEFAULT_SESSION_PATH)
-                    if not is_fresh(state):
-                        self._log_debug("No fresh session, calling login_with_playwright() directly")
-                        state = await login_with_playwright(
-                            scraper.username,
-                            scraper.password,
-                            scraper.headless,
-                        )
-                    if state:
-                        for name, value in to_cookie_jar(state).items():
-                            scraper.session.cookies.set(name, value)
-                    login_success = bool(state)
-
-                    if not login_success:
-                        self._update_status("[red]❌ Login failed. Cannot search.[/]")
-                        self._log_debug("Login failed")
-                        return []
-                    self._log_debug("Login successful")
-                else:
-                    self._log_debug("Already have cookies, skipping login")
-
-                self._update_status(f"[yellow]🔍 Searching for '{query}'...[/]")
-                self._log_debug(f"Calling search_players('{query}', use_playwright={use_playwright})")
-
-                results = scraper.search_players(query, use_playwright=use_playwright)
-
-                self._log_debug(f"Search returned {len(results)} results")
-                if results:
-                    self._log_debug(f"First result: {results[0]}")
-                else:
-                    self._log_debug("No results returned")
-
-                return results
-            else:
+            if not hasattr(scraper, "asearch_players"):
                 self._update_status("[red]❌ Scraper doesn't support search[/]")
-                self._log_debug("ERROR: Scraper doesn't have search_players method")
                 return []
+
+            # Seed cookies from the stored session if the scraper has none.
+            if not scraper.session.cookies:
+                from ..session_store import (
+                    DEFAULT_SESSION_PATH,
+                    is_fresh,
+                    load_storage_state,
+                    to_cookie_jar,
+                )
+
+                state = load_storage_state(DEFAULT_SESSION_PATH)
+                if not is_fresh(state):
+                    self._update_status(
+                        "[yellow]🔐 Browser login (captcha auto-solve)...[/]"
+                    )
+                    state = await login_with_playwright(
+                        scraper.username, scraper.password, scraper.headless
+                    )
+                if state:
+                    for name, value in to_cookie_jar(state).items():
+                        scraper.session.cookies.set(name, value)
+                else:
+                    self._update_status("[red]❌ Login failed. Cannot search.[/]")
+                    return []
+
+            return await scraper.asearch_players(query)
         except Exception as e:
-            import traceback
-            self._log_debug(f"EXCEPTION: {e}")
-            self._log_debug(traceback.format_exc())
             self._update_status(f"[red]Search error: {e}[/]")
             return []
 
@@ -1142,11 +1169,13 @@ class BatchFetchScreen(Screen):
             self._log_message(f"[{i}/{len(self._players)}] Fetching: [bold]{name}[/] ({user_id})")
 
             try:
-                # Fetch the player
-                if hasattr(scraper, 'run_external_profile'):
-                    data = scraper.run_external_profile(user_id)
+                # Fetch the player via async path (extract + save CSVs)
+                if hasattr(scraper, 'afetch_external_profile'):
+                    data, remaining = await scraper.afetch_external_profile(user_id)
 
                     if data:
+                        prefix = f"batch_{i}_"
+                        scraper.extract_and_save_tables(data, remaining, prefix=prefix)
                         success_count += 1
                         self._log_message(
                             f"  [green]✓ Success[/] - Data fetched for {name}"

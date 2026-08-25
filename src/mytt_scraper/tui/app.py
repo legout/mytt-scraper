@@ -11,6 +11,7 @@ from ..scraper import MyTischtennisScraper
 from ..player_search import PlayerSearcher
 from ..utils.table_provider import TableProvider, TableInfo, TableSource, create_default_provider
 from .screens import LoginScreen, MainMenuScreen, SearchScreen, UserIdInputScreen, ResultScreen, BatchFetchScreen, TablePreviewScreen, TableListScreen
+from .feature_screens import HeadToHeadScreen, HistoryScreen, StatsScreen
 
 __all__ = ["MyttScraperApp"]
 
@@ -321,6 +322,9 @@ class MyttScraperApp(App):
         "result": ResultScreen,
         "table_preview": TablePreviewScreen,
         "table_list": TableListScreen,
+        "head_to_head": HeadToHeadScreen,
+        "history": HistoryScreen,
+        "stats": StatsScreen,
     }
 
     BINDINGS = [
