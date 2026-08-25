@@ -15,6 +15,14 @@ from .config import (
 )
 from .player_search import PlayerSearcher
 from .scraper import MyTischtennisScraper
+from .head_to_head import (
+    Game,
+    HeadToHead,
+    HeadToHeadMatch,
+    fetch_head_to_head,
+    parse_head_to_head,
+    resolve_person_id,
+)
 
 # In-memory table extraction - available both as module-level function
 # and as method on MyTischtennisScraper instance
@@ -31,6 +39,12 @@ __all__ = [
     "API_HEADERS",
     "TABLES_DIR_NAME",
     "extract_flat_tables",
+    "Game",
+    "HeadToHead",
+    "HeadToHeadMatch",
+    "fetch_head_to_head",
+    "parse_head_to_head",
+    "resolve_person_id",
 ]
 
 __version__ = "0.1.0"
