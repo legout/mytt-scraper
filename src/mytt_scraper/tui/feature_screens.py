@@ -63,6 +63,11 @@ class HeadToHeadScreen(Screen):
         table.zebra_stripes = True
         table.add_columns("NU-ID", "Player", "Club")
 
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Enter in the opponent-name field triggers resolve."""
+        if event.input.id == "h2h-name-input":
+            self._start_resolve()
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "h2h-back-btn":
             self.app.pop_screen()
@@ -166,6 +171,76 @@ class HeadToHeadScreen(Screen):
         )
 
 
+class MatchDetailScreen(Screen):
+    """Modal-style detail view of one history event's matches."""
+
+    BINDINGS = [("escape", "back", "Back")]
+
+    def __init__(self, event: dict[str, Any]) -> None:
+        super().__init__()
+        self._event = event
+
+    def compose(self) -> ComposeResult:
+        ev = self._event
+        yield Header(show_clock=True)
+        with Vertical(id="matchdetail-container"):
+            yield Label(
+                f"{ev.get('formattedEventDate', '')} — {ev.get('event_name', '')}",
+                id="md-title",
+            )
+            yield Static("", id="md-status")
+            yield DataTable(id="md-table")
+            with Center():
+                yield Button("Back", id="md-back-btn", variant="default")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        table = self.query_one("#md-table", DataTable)
+        table.cursor_type = "row"
+        table.zebra_stripes = True
+        table.add_columns("#", "Opponent", "Sets (you:opp)", "Games", "TTR opp")
+
+        ev = self._event
+        wins = 0
+        own_ttr = ev.get("ttr_before")
+        for i, m in enumerate(ev.get("match") or [], 1):
+            o, t = m.get("own_sets") or 0, m.get("other_sets") or 0
+            won = o > t
+            wins += won
+            verdict = "[green]W[/]" if won else "[red]L[/]"
+            # per-game scores
+            games_parts = []
+            for k in range(1, 8):
+                go, gt = m.get(f"own_set{k}"), m.get(f"other_set{k}")
+                if not go:  # 0/None = game not played
+                    break
+                games_parts.append(f"{go}:{gt}")
+            games = "  ".join(games_parts) or "—"
+            table.add_row(
+                f"{verdict}", str(m.get("other_person_name", "?")),
+                f"{o}:{t}", games, str(m.get("other_ttr", "?")),
+                key=str(i),
+            )
+
+        n = len(ev.get("match") or [])
+        emoji = "🏆" if wins * 2 > n else ("😐" if wins == n // 2 else "💪")
+        delta = ev.get("ttr_delta") or 0
+        color = "green" if delta >= 0 else "red"
+        status = self.query_one("#md-status", Static)
+        status.update(
+            f"{emoji} {wins}:{n - wins} in matches | TTR {own_ttr} → {ev.get('ttr_after')} "
+            f"([{color}]{delta:+d}[/])"
+        )
+        table.focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "md-back-btn":
+            self.app.pop_screen()
+
+    def action_back(self) -> None:
+        self.app.pop_screen()
+
+
 class HistoryScreen(Screen):
     """Full TTR-history browser: fetch by year range, browse events+matches."""
 
@@ -197,6 +272,32 @@ class HistoryScreen(Screen):
         table.cursor_type = "row"
         table.zebra_stripes = True
         table.add_columns("Date", "Event", "Type", "Δ TTR", "TTR", "Matches")
+        table.focus()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        """Enter on an event row opens the match-detail view."""
+        if event.row_key.value is None:
+            return
+        try:
+            ev = next(
+                e for e in self._events
+                if str(e.get("event_id")) == str(event.row_key.value)
+            )
+        except StopIteration:
+            return
+        matches = ev.get("match") or []
+        if not matches:
+            self._update_status(
+                f"[dim]No match details for {ev.get('formattedEventDate')} "
+                f"(event_id {ev.get('event_id')})[/]"
+            )
+            return
+        self.app.push_screen(MatchDetailScreen(ev))
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Enter in a year field triggers fetch."""
+        if event.input.id in ("history-from", "history-to"):
+            self._start_fetch()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "history-back-btn":
@@ -211,7 +312,11 @@ class HistoryScreen(Screen):
         self.query_one("#history-status", Static).update(msg)
 
     def _start_fetch(self) -> None:
-        from ..history import fetch_history_range
+        import asyncio
+
+        from ..config import HISTORY_ENDPOINT
+        from ..history import parse_history_blob, merge_histories, even_windows
+        from ..http_client import CaptchaBlocked
 
         f_in = self.query_one("#history-from", Input)
         t_in = self.query_one("#history-to", Input)
@@ -239,7 +344,37 @@ class HistoryScreen(Screen):
                 scraper.session.cookies.set(n, v)
 
         async def do_fetch():
-            return await fetch_history_range(start, end, client=scraper.http_client())
+            """Walk windows via the ttr-historie endpoint (not velocity-limited
+            the way the community history route is)."""
+            from datetime import date as _date
+
+            s, e = _date.fromisoformat(start), _date.fromisoformat(end)
+            client = scraper.http_client()
+            parts = []
+            for w_start, w_end in even_windows(s, e, 92):
+                url = (
+                    f"https://www.mytischtennis.de/rankings/ttr-historie"
+                    f"?show=everything&match-filter=all"
+                    f"&from={w_start.isoformat()}&until={w_end.isoformat()}"
+                    f"&_data=routes%2F%24"
+                )
+                await client._throttle()
+                async with client._client:
+                    from fastreq import ReturnType
+
+                    resp = await client._client.request(
+                        url, return_type=ReturnType.RESPONSE
+                    )
+                if resp.status_code != 200:
+                    raise RuntimeError(f"history {w_start}..{w_end} -> {resp.status_code}")
+                parts.append(parse_history_blob({}, resp.text))
+            events = merge_histories(parts)
+            # sort newest first for display
+            return sorted(
+                events,
+                key=lambda ev: ev.get("event_date_time") or "",
+                reverse=True,
+            )
 
         self._worker = self.run_worker(do_fetch(), name="history_fetch")
 
@@ -262,17 +397,18 @@ class HistoryScreen(Screen):
             return
         mc_claimed = sum(e.get("match_count") or 0 for e in self._events)
         mc_embedded = sum(len(e.get("match") or []) for e in self._events)
-        delta_icon = lambda d: ("[green]+" if (d or 0) > 0 else "[red]" if (d or 0) < 0 else "[dim]") + (
-            f"{d:+d}[/]" if d is not None else "—"
-        )
         for ev in self._events:
+            d = ev.get("ttr_delta")
+            color = "green" if (d or 0) > 0 else ("red" if (d or 0) < 0 else "dim")
+            delta_str = f"[{color}]{d:+d}[/]" if d is not None else "—"
             table.add_row(
                 ev.get("formattedEventDate", ""),
                 (ev.get("event_name") or "")[:60],
                 ev.get("type", ""),
-                delta_icon(ev.get("ttr_delta")),
+                delta_str,
                 str(ev.get("ttr_after", "")),
                 f"{len(ev.get('match') or [])}/{ev.get('match_count', 0)}",
+                key=str(ev.get("event_id")),
             )
         pct = 100 * mc_embedded / mc_claimed if mc_claimed else 100
         self._update_status(
@@ -312,6 +448,14 @@ class StatsScreen(Screen):
         self.app.pop_screen()
 
     def _refresh(self) -> None:
+        from ..aggregations import (
+            home_away_split,
+            opponent_stats,
+            season_ttr_deltas,
+            sparkline,
+            ttr_summary_from_events,
+        )
+
         body = self.query_one("#stats-body", Static)
         tables = self.app.get_tables()
 
@@ -325,23 +469,48 @@ class StatsScreen(Screen):
         events = tables.get("ttr_history_events")
         matches = tables.get("ttr_history_matches")
         if events is not None and events.height:
-            total_delta = sum(d or 0 for d in events["ttr_delta"].to_list())
-            ups = sum(1 for d in events["ttr_delta"].to_list() if (d or 0) > 0)
-            downs = sum(1 for d in events["ttr_delta"].to_list() if (d or 0) < 0)
-            lines.append("")
-            lines.append("[bold]TTR Events (fetched)[/]")
-            lines.append(f"Events: {events.height} | Net Δ: {total_delta:+d}")
-            lines.append(f"TTR up: {ups} | down: {downs}")
-
-            # sparkline of TTR over time (oldest -> newest)
-            ttrs = [v for v in reversed(events["ttr_after"].to_list()) if v]
-            if len(ttrs) > 2:
+            ev_dicts = events.to_dicts()
+            s = ttr_summary_from_events(ev_dicts)
+            if s["current"] is not None:
                 lines.append("")
-                lines.append("[bold]TTR trajectory[/] (oldest → newest)")
-                lines.append(_sparkline(ttrs, width=70))
-                lo, hi = min(ttrs), max(ttrs)
-                first, last = ttrs[0], ttrs[-1]
-                lines.append(f"[dim]{lo} ┤ {first} → {last} ({last - first:+d}) ┤ {hi}[/]")
+                lines.append("[bold]TTR Trajectory[/]")
+                lines.append(
+                    f"Current: [bold]{s['current']}[/] | start {s['start']} "
+                    f"(net {s['net_delta']:+d}) | min {s['min']} | max {s['max']}"
+                )
+                lines.append(f"Events: {s['events']} | ↑ {s['ups']} / ↓ {s['downs']}")
+                ttrs = [
+                    e["ttr_after"]
+                    for e in sorted(ev_dicts, key=lambda x: x["event_date_time"])
+                    if e.get("ttr_after") is not None
+                ]
+                lines.append(f"[cyan]{sparkline(ttrs, width=70)}[/]")
+                lines.append("")
+
+            hs = home_away_split(ev_dicts)
+            lines.append("[bold]Home/Away[/]")
+            lines.append(f"🏠 {hs['home']}   ✈ {hs['away']}"
+                         + (f"   ? {hs['unknown']}" if hs["unknown"] else ""))
+
+            seasons = season_ttr_deltas(ev_dicts)
+            if seasons:
+                lines.append("")
+                lines.append("[bold]Net Δ per season[/]")
+                for year, d in seasons:
+                    color = "green" if d > 0 else ("red" if d < 0 else "dim")
+                    bar = "█" * min(20, abs(d) // 5)
+                    lines.append(f"  {year}: [{color}]{d:+d} {bar}[/]")
+
+            rows = opponent_stats(ev_dicts, top=10)
+            if rows:
+                lines.append("")
+                lines.append("[bold]Top opponents[/] (by matches)")
+                for r in rows:
+                    color = "green" if r["win_pct"] >= 50 else "red"
+                    lines.append(
+                        f"  {r['opponent'][:26]:26s} {r['matches']:3d}  "
+                        f"[{color}]{r['win_pct']:3d}%[/] ({r['wins']}W/{r['losses']}L)"
+                    )
 
         if matches is not None and matches.height:
             own = matches["own_sets"].to_list()
@@ -369,24 +538,12 @@ class StatsScreen(Screen):
             body = self.query_one("#stats-body", Static)
             current = str(body.render())
             # replace the loading placeholder
+            qttr = s.qttr_date.strftime("%d.%m.%Y") if s.qttr_date else "?"
+            maxd = s.max_ttr_date.strftime("%d.%m.%Y") if s.max_ttr_date else "?"
             current = current.replace(
                 "[bold]TTR Summary[/]\n[dim]loading from API...[/]",
-                "[bold]TTR Summary[/]\n"
-                f"Highest TTR: [bold]{s.max_ttr}[/]"
-                f" ({s.max_ttr_date.strftime('%d.%m.%Y') if s.max_ttr_date else '?'})"
-                f" · Q-TTR computed: {s.qttr_date.strftime('%d.%m.%Y') if s.qttr_date else '?'}",
+                "[bold]TTR Summary (live)[/]\n"
+                f"Highest TTR: [bold]{s.max_ttr}[/] on {maxd}"
+                f" · Q-TTR computed: {qttr}",
             )
             body.update(current)
-
-
-def _sparkline(values: list[int], width: int = 60) -> str:
-    """Render a unicode block-character sparkline of integer values."""
-    blocks = "▁▂▃▄▅▆▇█"
-    if not values:
-        return ""
-    # downsample to fit width
-    step = max(1, len(values) // width)
-    sampled = values[::step][:width]
-    lo, hi = min(sampled), max(sampled)
-    rng = hi - lo or 1
-    return "".join(blocks[min(7, int((v - lo) * 8 / rng))] for v in sampled)

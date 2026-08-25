@@ -121,6 +121,11 @@ class LoginScreen(Screen):
         status.update("[green]✓ Session loaded[/]")
         self.set_timer(0.3, lambda: self.app.switch_screen("main_menu"))
 
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Enter in username/password triggers login."""
+        if event.input.id in ("username", "password"):
+            self._start_login()
+
     def _start_login(self) -> None:
         """Validate inputs and start background login worker."""
         username_input = self.query_one("#username", Input)
@@ -698,6 +703,11 @@ class SearchScreen(Screen):
             self._clear_selection()
         elif event.button.id == "fetch-btn":
             self._start_batch_fetch()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Enter in the search field triggers search."""
+        if event.input.id == "search-input":
+            self._start_search()
 
     def _start_search(self) -> None:
         """Validate inputs and start background search worker."""
@@ -1325,6 +1335,15 @@ class UserIdInputScreen(ModalScreen[str | None]):
     def on_mount(self) -> None:
         """Focus the input on mount."""
         self.query_one("#userid-input", Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Enter in the user-id field triggers fetch."""
+        if event.input.id == "userid-input":
+            user_id = event.value.strip()
+            if user_id:
+                self.dismiss(user_id)
+            else:
+                self.notify("Please enter a user ID", severity="warning")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle button presses."""
