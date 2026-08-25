@@ -15,10 +15,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .config import BASE_URL
+from .config import BASE_URL, HEAD_TO_HEAD_ENDPOINT, SEARCH_PLAYERS_ENDPOINT
 from .http_client import MyTTHttpClient
-
-HEAD_TO_HEAD_ENDPOINT = f"{BASE_URL}/api/head-to-head"
 
 
 @dataclass(frozen=True)
@@ -149,7 +147,7 @@ async def resolve_person_id(
     await client._throttle()
     async with client._client:
         resp = await client._client.request(
-            f"{BASE_URL}/api/search/players",
+            SEARCH_PLAYERS_ENDPOINT,
             method="POST",
             data={"query": name, "page": "1", "pagesize": "20"},
             headers={"Content-Type": "application/x-www-form-urlencoded"},

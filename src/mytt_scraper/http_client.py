@@ -17,8 +17,7 @@ incremental deltas only.
 import asyncio
 import random
 import time
-from typing import Any
-
+from typing import Any, Optional
 from .session_store import load_storage_state, to_cookie_jar
 
 # Throttle window in seconds (uniform between min/max).
@@ -115,6 +114,39 @@ class MyTTHttpClient:
             )
 
         print(f"GET {url} -> {resp.status_code}" + (f" ({description})" if description else ""))
+        return resp
+
+    async def request(
+        self,
+        url: str,
+        method: str = "GET",
+        data: Optional[dict] = None,
+        description: str = "",
+    ) -> Any:
+        """Generic request (e.g. form POST to API endpoints) with throttling
+        and captcha detection. Returns a fastreq NormalizedResponse or None."""
+        from fastreq import ReturnType
+
+        await self._throttle()
+        try:
+            async with self._client:
+                kwargs: dict[str, Any] = {"return_type": ReturnType.RESPONSE}
+                if method != "GET" and data is not None:
+                    # fastreq's request() sends `data` only via its own param;
+                    # pass through headers for form-encoded posts.
+                    kwargs["data"] = data
+                resp = await self._client.request(url, method=method, **kwargs)
+        except Exception as e:
+            print(f"✗ Error requesting {description or url}: {e}")
+            return None
+
+        if self.looks_like_captcha(resp.status_code, resp.text, resp.headers.get("content-type", "")):
+            raise CaptchaBlocked(
+                f"Captcha/challenge served while requesting {description or url} "
+                f"(status {resp.status_code}). Stopping — refresh session/retry later."
+            )
+
+        print(f"{method} {url} -> {resp.status_code}" + (f" ({description})" if description else ""))
         return resp
 
     async def fetch_json_multipart(self, url: str, description: str = "") -> Any:

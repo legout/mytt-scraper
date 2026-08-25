@@ -8,7 +8,10 @@ COMMUNITY_URL = f"{BASE_URL}/community"
 # API Endpoints
 OWN_PROFILE_ENDPOINT = f"{COMMUNITY_URL}?show=everything&_data=routes%2F%24"
 EXTERNAL_PROFILE_ENDPOINT = f"{COMMUNITY_URL}/external-profile?user-id={{user_id}}&show=everything&_data=routes%2F%24"
-SEARCH_ENDPOINT = f"{BASE_URL}/search?query={{query}}&_data=routes%2F%24"
+HISTORY_ENDPOINT = f"{COMMUNITY_URL}?show=everything&sub=history&from={{start}}&until={{end}}&_data=routes%2F%24"
+HEAD_TO_HEAD_ENDPOINT = f"{BASE_URL}/api/head-to-head"
+SEARCH_PLAYERS_ENDPOINT = f"{BASE_URL}/api/search/players"
+TTR_SUMMARY_ENDPOINT = f"{BASE_URL}/api/statistics/self/ttr-summary?_data=routes%2Fapi%2B%2Fstatistics%2B%2F%24player_id.ttr-summary"
 
 # Headers for API requests
 API_HEADERS = {
@@ -100,12 +103,4 @@ TTR_HISTORY_MATCHES_FIELDS = [
 SEARCH_RESULTS_FIELDS = [
     'user_id', 'name', 'firstname', 'lastname', 'club', 'clubNr',
     'ttr', 'external_id', 'personId'
-]
-
-# Search endpoints
-SEARCH_ENDPOINTS = [
-    {
-        'url': f"{COMMUNITY_URL}?search={{query}}&show=everything&_data=routes%2F%24",
-        'name': 'Community search'
-    },
 ]

@@ -4,28 +4,27 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Dict, Any, List, Literal, Optional
-from datetime import datetime
+from typing import Any, Literal
 
 import requests
 
 from .config import (
     BASE_URL,
-    OWN_PROFILE_ENDPOINT,
     EXTERNAL_PROFILE_ENDPOINT,
-    API_HEADERS,
+    OWN_PROFILE_ENDPOINT,
     TABLES_DIR_NAME,
 )
 from .http_client import MyTTHttpClient
-from .utils import parse_multipart_json, extract_flat_tables as _extract_flat_tables
+from .utils import extract_flat_tables as _extract_flat_tables
+from .utils import parse_multipart_json
+from .utils.auth import login
 from .utils.table_extractor import (
     extract_club_info_table,
-    extract_ttr_rankings_table,
     extract_league_table,
     extract_ttr_history_events_table,
     extract_ttr_history_matches_table,
+    extract_ttr_rankings_table,
 )
-from .utils.auth import login
 
 # Supported backend types for in-memory table extraction
 Backend = Literal["polars", "pandas", "pyarrow"]
@@ -34,7 +33,7 @@ Backend = Literal["polars", "pandas", "pyarrow"]
 class MyTischtennisScraper:
     """Main scraper class for fetching data from mytischtennis.de"""
 
-    def __init__(self, username: str, password: str, headless: bool = True, tables_dir: Optional[Path] = None):
+    def __init__(self, username: str, password: str, headless: bool = True, tables_dir: Path | None = None):
         """
         Initialize the scraper.
 
@@ -62,7 +61,7 @@ class MyTischtennisScraper:
 
     def ensure_session(self) -> bool:
         """Reuse the persisted session if fresh, otherwise browser-login once."""
-        from .session_store import DEFAULT_SESSION_PATH, load_storage_state, is_fresh
+        from .session_store import DEFAULT_SESSION_PATH, is_fresh, load_storage_state
 
         state = load_storage_state(DEFAULT_SESSION_PATH)
         if is_fresh(state):
@@ -77,7 +76,7 @@ class MyTischtennisScraper:
 
     def fetch_data(self, url: str, description: str):
         """
-        Fetch data from a given URL.
+        Fetch data from a given URL via the throttled impersonated client.
 
         Args:
             url: URL to fetch from
@@ -85,33 +84,29 @@ class MyTischtennisScraper:
 
         Returns:
             Tuple of (parsed_data, remaining_text)
+
+        Raises:
+            CaptchaBlocked: if mytt serves a captcha/challenge page
+                (propagated so callers stop instead of hammering).
         """
         print(f"\nFetching: {description}")
-        print(f"URL: {url}")
+
+        import asyncio
 
         try:
-            # Update headers for the fetch request
-            self.session.headers.update(API_HEADERS)
-
-            response = self.session.get(url)
-            print(f"Response status: {response.status_code}")
-
-            if response.status_code == 200:
-                print(f"Content-Type: {response.headers.get('Content-Type')}")
-
-                # Parse the multipart JSON response
-                data, remaining = parse_multipart_json(response.text)
-                print(f"✓ Successfully fetched and parsed data")
-
-                return data, remaining
-            else:
+            response = asyncio.run(self.http_client().get(url, description))
+            if response is None:
+                return None, None
+            if response.status_code != 200:
                 print(f"✗ Request failed with status {response.status_code}")
-                print("Response:", response.text[:500])
                 return None, None
 
-        except requests.RequestException as e:
+            data, remaining = parse_multipart_json(response.text)
+            print("✓ Successfully fetched and parsed data")
+            return data, remaining
+        except Exception as e:
             print(f"✗ Error fetching data: {e}")
-            return None, None
+            raise
 
     def fetch_own_community(self):
         """Fetch own community/profile data"""
@@ -128,7 +123,7 @@ class MyTischtennisScraper:
         url = EXTERNAL_PROFILE_ENDPOINT.format(user_id=user_id)
         return self.fetch_data(url, f"External profile (user-id: {user_id})")
 
-    def extract_and_save_tables(self, data: Dict[str, Any], remaining: str = None, prefix: str = '') -> None:
+    def extract_and_save_tables(self, data: dict[str, Any], remaining: str = None, prefix: str = '') -> None:
         """
         Extract all flat tables from the response data.
 
@@ -169,10 +164,10 @@ class MyTischtennisScraper:
             self._extract_ttr_history(remaining, prefix)
 
         print(f"\n{'='*60}")
-        print(f"✓ All tables extracted")
+        print("✓ All tables extracted")
         print(f"{'='*60}")
 
-    def extract_flat_tables(self, data: Dict[str, Any], remaining: str = None, backend: Backend = "polars") -> Dict[str, Any]:
+    def extract_flat_tables(self, data: dict[str, Any], remaining: str = None, backend: Backend = "polars") -> dict[str, Any]:
         """
         Extract flat tables from fetched profile data as in-memory objects.
 
@@ -253,7 +248,7 @@ class MyTischtennisScraper:
 
         print("No TTR history data found in response")
 
-    def run_own_profile(self) -> Optional[Dict[str, Any]]:
+    def run_own_profile(self) -> dict[str, Any] | None:
         """
         Run the complete workflow for own profile.
 
@@ -272,7 +267,7 @@ class MyTischtennisScraper:
 
         return None
 
-    def run_external_profile(self, user_id: str, prefix: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    def run_external_profile(self, user_id: str, prefix: str | None = None) -> dict[str, Any] | None:
         """
         Run the workflow for an external profile.
 
@@ -302,7 +297,7 @@ class MyTischtennisScraper:
 
         return None
 
-    def run_multiple_profiles(self, user_ids: List[str]) -> Dict[str, Any]:
+    def run_multiple_profiles(self, user_ids: list[str]) -> dict[str, Any]:
         """
         Fetch data for multiple profiles.
 
