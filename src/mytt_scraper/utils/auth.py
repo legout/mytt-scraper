@@ -29,35 +29,76 @@ CAPTCHA_SOLVE_TIMEOUT_SECONDS = 30
 
 
 async def _wait_for_captcha_solution(page: Any, timeout_s: int) -> bool:
-    """Wait until the hidden captcha solution field has a non-empty value.
+    """Wait until the captcha is fully solved *and clicked*.
 
-    Returns True if a solution appeared (or no captcha field exists),
+    The Private Captcha widget auto-solves its proof-of-work on form focus,
+    but mytischtennis.de additionally requires ``captcha_clicked=true`` —
+    a real click on the widget element — or the server rejects the login
+    with "Captcha-Bestätigung ist erforderlich".
+
+    Returns True when ready to submit (or no captcha field exists),
     False on timeout.
     """
-    async def solved() -> bool:
+
+    async def state() -> dict:
         return await page.evaluate(
             """() => {
-                const el = document.querySelector('input[name="captcha"]');
-                // No captcha field on this page variant -> treat as solved.
-                return !el || (el.value && el.value.length > 0);
+                const sol = document.querySelector('input[name="captcha"]');
+                const clicked = document.querySelector('input[name="captcha_clicked"]');
+                return {
+                    has_widget: !!document.querySelector('.private-captcha'),
+                    solved: !sol || (sol.value && sol.value.length > 0),
+                    clicked: !clicked || clicked.value === 'true',
+                };
             }"""
         )
 
+    # 1. Wait for the proof-of-work solution (widget auto-starts on focus).
     deadline = asyncio.get_event_loop().time() + timeout_s
+    solved = False
     while asyncio.get_event_loop().time() < deadline:
         try:
-            if await solved():
-                return True
+            st = await state()
+            if not st["has_widget"] or st["solved"]:
+                solved = True
+                break
         except Exception:
             pass  # page navigating; retry
         await asyncio.sleep(0.5)
+    if not solved:
+        return False
+
+    # 2. Click the widget so captcha_clicked flips to true (server-side
+    #    interaction proof). Poll briefly: the click registers near-instantly.
+    try:
+        st = await state()
+        if st["has_widget"] and not st["clicked"]:
+            widget = page.locator(".private-captcha")
+            await widget.scroll_into_view_if_needed()
+            box = await widget.bounding_box()
+            if box:
+                await page.mouse.click(
+                    box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                )
+    except Exception as e:
+        print(f"Warning: captcha widget click failed: {e}")
+
+    click_deadline = asyncio.get_event_loop().time() + 10
+    while asyncio.get_event_loop().time() < click_deadline:
+        try:
+            st = await state()
+            if st["clicked"]:
+                return True
+        except Exception:
+            pass
+        await asyncio.sleep(0.3)
     return False
 
 
-def _extract_error(page: Any) -> str | None:
+async def _extract_error(page: Any) -> str | None:
     """Best-effort extraction of a server-side error message from the page."""
     try:
-        text = page.evaluate(
+        text = await page.evaluate(
             """() => {
                 const box = document.querySelector('[role="alert"], .error, .text-error');
                 return box ? box.textContent.trim() : null;
@@ -66,6 +107,50 @@ def _extract_error(page: Any) -> str | None:
         return text or None
     except Exception:
         return None
+
+
+async def _wait_for_settled_url(
+    page: Any, want_path: str, timeout_s: int, context: Any = None
+) -> str:
+    """Wait until page URL stops changing or reaches ``want_path``.
+
+    Success (URL contains ``want_path``) returns as soon as seen. Otherwise
+    the last URL after ~4s of stability is returned, so a transient
+    intermediate redirect (the login SPA bounces through
+    ``/?status=unauthenticated`` for ~3s even on success) is never mistaken
+    for the final state. If a browser ``context`` is given, the appearance
+    of an auth cookie also counts as settled-success.
+    """
+    deadline = asyncio.get_event_loop().time() + timeout_s
+    last_url = str(page.url)
+    stable_since = asyncio.get_event_loop().time()
+    while asyncio.get_event_loop().time() < deadline:
+        await asyncio.sleep(0.3)
+        url = str(page.url)
+        now = asyncio.get_event_loop().time()
+        if want_path in url:
+            return url
+        if context is not None:
+            try:
+                names = [str(c.get("name", "")) for c in await context.cookies()]
+                if any("auth-token" in n for n in names):
+                    # Auth cookie is set: login succeeded. Give the SPA a
+                    # moment to finish its client-side reroute, but do not
+                    # let the transient bounce URL escape as the verdict.
+                    reroute_deadline = now + 5.0
+                    while asyncio.get_event_loop().time() < reroute_deadline:
+                        await asyncio.sleep(0.3)
+                        if want_path in str(page.url):
+                            break
+                    return str(page.url)
+            except Exception:
+                pass
+        if url != last_url:
+            last_url = url
+            stable_since = now
+        elif now - stable_since >= 4.0:
+            return last_url  # settled on a non-success URL
+    return last_url
 
 
 async def login_with_playwright(
@@ -114,13 +199,14 @@ async def login_with_playwright(
 
             print("Captcha solved, submitting...")
             await page.click("form button[type='submit']")
-            try:
-                await page.wait_for_load_state("networkidle", timeout=20000)
-            except Exception:
-                pass
 
-            current_url = str(page.url)
-            print(f"URL after submit: {current_url}")
+            # After submit the SPA briefly bounces through
+            # /?status=unauthenticated before client-rerouting to /community
+            # on success (~2-3s). Wait for the URL to settle instead of
+            # sampling the transient bounce.
+            current_url = await _wait_for_settled_url(
+                page, want_path="/community", timeout_s=20, context=context
+            )
 
             cookies = await context.cookies()
             state = {
@@ -131,7 +217,7 @@ async def login_with_playwright(
 
             # Success heuristic: unauthenticated logins bounce to /?status=unauthenticated
             if "status=unauthenticated" in current_url:
-                error = _extract_error(page)
+                error = await _extract_error(page)
                 print(f"✗ Login failed ({error or 'redirected to unauthenticated page'})")
                 await browser.close()
                 return None
