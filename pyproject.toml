@@ -15,10 +15,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = [
-    "starhtml>=0.5.0",
-    "starui>=0.1.0",
-]
 # Browser-TLS-impersonating HTTP client (curl_cffi backend) — used by the
 # throttled scrape client to look like a real browser to mytischtennis.de.
 fastreq = [

@@ -2,7 +2,7 @@
 
 ## Mission
 
-A Python scraper tool with TUI and WebUI for extracting personal table tennis data from mytischtennis.de. Enables players to fetch their TTR rankings, league tables, match history, and perform player searches through both an interactive terminal interface and programmatic API.
+A Python scraper tool with TUI for extracting personal table tennis data from mytischtennis.de. Enables players to fetch their TTR rankings, league tables, match history, and perform player searches through an interactive terminal interface and programmatic API.
 
 ## Users / Stakeholders
 
