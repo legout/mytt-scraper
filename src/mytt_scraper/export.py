@@ -117,6 +117,8 @@ async def fetch_payload(
     event (details only for recent ones), which gives the first event date.
     """
     client = client or shared_client()
+    # first: one cheap API call that raises SessionExpired before any walking
+    summary = await fetch_ttr_summary(client)
     if since is None:
         resp = await client.get(OWN_PROFILE_ENDPOINT, "own profile (career start)")
         if resp is None or resp.status_code != 200:
@@ -131,7 +133,6 @@ async def fetch_payload(
     events = await HistoryFetcher(client).fetch(
         since.isoformat(), date.today().isoformat()
     )
-    summary = await fetch_ttr_summary(client)
     ev_rows, m_rows = map_events(events)
     latest = max(events, key=lambda e: e.get("event_date_time") or "", default=None)
     return {
