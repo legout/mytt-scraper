@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mytt — Dashboard B (dunkel)</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#121518;--card:#1B1F23;--ink:#ECE8E1;--mut:#A8ABB0;--line:#2A2F35;--acc:#C8A96A;--acc2:#7FA39A;--neg:#6E737A}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:430px;margin:0 auto;padding-bottom:84px}
+.num{font-variant-numeric:tabular-nums}
+header{padding:20px 18px 4px}
+header .k{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+header .n{font-size:22px;font-weight:650;margin-top:2px}header .c{color:var(--mut);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;margin:12px 14px;padding:16px}
+.lbl{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--mut);font-weight:600}
+.hero{display:grid;grid-template-columns:1fr 112px;gap:12px;align-items:center}
+.hero .big{font-size:56px;font-weight:700;letter-spacing:-.02em;line-height:1;margin-top:4px}
+.hero .d{color:var(--acc);font-weight:600;font-size:14px;margin-top:4px}
+.ring{position:relative;width:112px;height:112px}
+.ring svg{width:112px;height:112px;transform:rotate(-90deg)}
+.ring div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring b{font-size:22px}.ring small{font-size:11px;color:var(--mut)}
+.curve{margin-top:14px}
+.curve svg{display:block;width:100%;height:120px}
+.tabs{display:flex;gap:18px;margin-top:10px;font-size:13px;color:var(--mut)}
+.tabs span{cursor:pointer;padding-bottom:4px}.tabs span.on{color:var(--ink);border-bottom:2px solid var(--acc)}
+.strip{display:grid;grid-template-columns:repeat(3,1fr);margin:0 14px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.strip div{padding:13px 12px}.strip div+div{border-left:1px solid var(--line)}
+.strip b{display:block;font-size:21px;font-weight:700}.strip small{color:var(--mut);font-size:12px}
+h2{font-size:16px;font-weight:650}.sub{color:var(--mut);font-size:13px;margin-top:2px}
+.dots{position:relative;margin-top:16px}
+.dots .r{display:grid;grid-template-columns:100px 1fr;align-items:center;height:34px}
+.dots .r span{font-size:13px;color:var(--mut)}
+.axis{position:relative;height:2px;background:var(--line)}
+.axis i,.axis u{position:absolute;top:-6px;width:14px;height:14px;border-radius:50%;margin-left:-7px}
+.axis u{border:2px solid var(--mut);background:var(--card)}
+.axis i{background:var(--acc)}
+.axis i.lo{background:var(--acc2)}
+.axis s{position:absolute;top:0;height:2px;background:var(--acc);opacity:.6}
+.ticks{display:grid;grid-template-columns:100px 1fr;font-size:11.5px;color:var(--mut);margin-top:4px}
+.ticks div{display:flex;justify-content:space-between}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--mut);margin-top:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--acc);margin-right:5px}
+.legend i.lo{background:var(--acc2)}
+.legend i.ring{background:transparent;border:2px solid var(--neg);width:10px;height:10px;vertical-align:-1px}
+.legend u{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid var(--mut);margin-right:5px;vertical-align:-1px}
+.note{margin-top:12px;font-size:14px;color:#CFCAC1}
+.note b{color:var(--acc)}
+.form{display:flex;gap:5px;margin-top:12px}
+.form i{width:22px;height:22px;border-radius:50%;background:var(--acc)}
+.form i.l{background:transparent;border:2px solid var(--neg)}
+.heat{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin-top:14px}
+.heat div{aspect-ratio:1;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.hl{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin-top:4px}.hl span{text-align:center;font-size:10.5px;color:var(--mut)}
+.riv .r{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.riv .r:first-of-type{border-top:0}
+.riv .ini{width:36px;height:36px;border-radius:50%;background:#262B31;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--acc)}
+.riv .who{flex:1}.riv .who b{font-weight:600;display:block}.riv .who small{color:var(--mut);font-size:12.5px}
+.riv .bal{font-size:18px;font-weight:700}
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:100%;max-width:430px;height:70px;background:#16191D;border-top:1px solid var(--line);display:flex;justify-content:space-around;align-items:center;font-size:11.5px;color:var(--mut)}
+nav a{display:flex;flex-direction:column;align-items:center;gap:3px;text-decoration:none;color:inherit}
+nav a.on{color:var(--acc);font-weight:600}
+nav svg{width:22px;height:22px}
+</style></head><body>
+<header><div class="k">Karriere · seit 2008</div><div class="n">Volker Steiner</div><div class="c">TTC Grünwald 1958 · Stand 05.12.</div></header>
+
+<section class="card">
+ <div class="hero">
+  <div><div class="lbl">TTR</div><div class="big num">1627</div><div class="d num">+309 seit 2008 · max 1689</div></div>
+  <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" fill="none" stroke="#2A2F35" stroke-width="3"/><circle cx="18" cy="18" r="15.5" fill="none" stroke="#C8A96A" stroke-width="3" stroke-linecap="round" stroke-dasharray="65.9 97.4"/></svg><div><b class="num">67,6 %</b><small>Siege 25/26</small></div></div>
+ </div>
+ <div class="curve"><svg id="chart" viewBox="0 0 340 120" preserveAspectRatio="none"></svg></div>
+ <div class="tabs" id="tabs"><span data-r="1">Saison</span><span data-r="3">3 Jahre</span><span data-r="99" class="on">Karriere</span></div>
+</section>
+
+<div class="strip">
+ <div><b class="num">23:11</b><small>Bilanz 25/26</small></div>
+ <div><b class="num">7:3</b><small>5. Satz</small></div>
+ <div><b class="num">1618</b><small>Gegner-Ø</small></div>
+</div>
+
+<section class="card">
+ <h2>Erwartung vs. Ergebnis</h2><div class="sub">Siegquote je TTR-Abstand, alle 1 248 Spiele</div>
+ <div class="dots" id="dots"></div>
+ <div class="ticks"><span></span><div><span>0 %</span><span>50 %</span><span>100 %</span></div></div>
+ <div class="legend"><span><i></i>über Erwartung</span><span><i class="lo"></i>unter Erwartung</span><span><u></u>erwartet</span></div>
+ <p class="note">Gegen Stärkere <b>+5 bis +7 Punkte</b> über Erwartung. Gegen Schwächere gibst du Spiele ab.</p>
+</section>
+
+<section class="card">
+ <h2>Form</h2><div class="sub">Letzte 12 Einzel · 8 Siege · neuestes links</div>
+ <div class="form" id="form"></div>
+ <div class="legend"><span><i></i>Sieg</span><span><i class="ring"></i>Niederlage</span></div>
+</section>
+
+<section class="card">
+ <h2>Saisons</h2><div class="sub">TTR-Δ je Saison</div>
+ <div class="heat" id="heat"></div><div class="hl" id="hl"></div>
+</section>
+
+<section class="card riv"><h2 style="margin-bottom:6px">Rivalen</h2><div id="riv"></div></section>
+
+<nav>
+ <a class="on" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12l9-8 9 8v8a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Übersicht</a>
+ <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>Saisons</a>
+ <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M15 20c0-2.5 1.5-4.5 4-4.5s3 1.5 3 4.5"/></svg>Gegner</a>
+ <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Spiele</a>
+</nav>
+
+<script src="data.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+function draw(r){
+ const last=D.curve.at(-1)[0];const pts=D.curve.filter(p=>p[0]>=last-r-0.01);
+ const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+ const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys)-15,y1=Math.max(...ys)+15;
+ const X=v=>(v-x0)/(x1-x0||1)*336+2,Y=v=>114-(v-y0)/(y1-y0)*106;
+ const d=pts.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+" "+Y(p[1]).toFixed(1)).join(" ");
+ const grid=[0.25,0.5,0.75].map(f=>`<line x1="0" x2="340" y1="${f*120}" y2="${f*120}" stroke="#2A2F35" stroke-dasharray="2 4" vector-effect="non-scaling-stroke"/>`).join("");
+ $("chart").innerHTML=`${grid}<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C8A96A" stop-opacity=".22"/><stop offset="1" stop-color="#C8A96A" stop-opacity="0"/></linearGradient></defs>
+ <path d="${d} L${X(x1)} 120 L${X(x0)} 120Z" fill="url(#g)"/><path d="${d}" fill="none" stroke="#C8A96A" stroke-width="2.2" vector-effect="non-scaling-stroke"/>`;
+}
+$("tabs").onclick=e=>{const s=e.target.closest("span");if(!s)return;[...$("tabs").children].forEach(x=>x.classList.toggle("on",x==s));draw(+s.dataset.r);};
+draw(99);
+$("dots").innerHTML=D.expect.map(e=>{const lo=e.act<e.exp;const a=Math.min(e.act,e.exp)*100,b=Math.max(e.act,e.exp)*100;
+ return `<div class="r"><span>${e.label}</span><div class="axis"><s style="left:${a}%;width:${b-a}%"></s><u style="left:${e.exp*100}%"></u><i class="${lo?"lo":""}" style="left:${e.act*100}%"></i></div></div>`}).join("");
+$("form").innerHTML=D.form.map(w=>`<i class="${w?"":"l"}" title="${w?"Sieg":"Niederlage"}"></i>`).join("");
+$("heat").innerHTML=D.seasons.map(s=>{const v=s[1];const a=Math.min(1,Math.abs(v)/34);const bg=v>=0?`rgba(200,169,106,${0.15+a*0.75})`:`rgba(127,163,154,${0.25+a*0.6})`;return `<div class="num" style="background:${bg};color:${a>0.55&&v>=0?"#121518":"#ECE8E1"}">${v>0?"+":""}${v}</div>`}).join("");
+$("hl").innerHTML=D.seasons.map(s=>`<span>${s[0]}</span>`).join("");
+$("riv").innerHTML=D.rivals.map(r=>`<div class="r"><div class="ini">${r.name.split(" ").map(x=>x[0]).join("")}</div><div class="who"><b>${r.name}</b><small>${r.club} · ${r.w+r.l} Duelle</small></div><div class="bal num">${r.w}:${r.l}</div></div>`).join("");
+</script>
+</body></html>

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>mytt-web — 001 Utilitarian Dense</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  :root { --bg:#fafafa; --panel:#fff; --fg:#1a1a1a; --muted:#666; --line:#ddd; --accent:#e8590c; --win:#1a1a1a; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--fg); font-size:13px; line-height:1.45; }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  #app { display:grid; grid-template-columns:170px 1fr; min-height:100vh; }
+  /* sidebar */
+  nav { background:#111; color:#ddd; padding:16px 0; display:flex; flex-direction:column; }
+  nav .logo { padding:0 16px 14px; border-bottom:1px solid #333; font-weight:700; letter-spacing:.04em; }
+  nav .logo b { color:var(--accent); }
+  nav a { display:flex; gap:8px; padding:8px 16px; color:#bbb; text-decoration:none; }
+  nav a .key { color:#777; font-size:11px; }
+  nav a.active { color:#fff; background:#222; border-left:3px solid var(--accent); }
+  nav a:hover { background:#1d1d1d; }
+  nav .foot { margin-top:auto; padding:12px 16px; font-size:11px; color:#777; border-top:1px solid #333; }
+  /* main */
+  main { padding:14px 18px; overflow:auto; }
+  h1 { font-size:15px; margin-bottom:10px; }
+  /* KPI strip */
+  .kpis { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-bottom:12px; }
+  .kpi { background:var(--panel); border:1px solid var(--line); padding:8px 10px; }
+  .kpi .lbl { font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); }
+  .kpi .val { font-size:20px; font-weight:600; }
+  .kpi .sub { font-size:11px; color:var(--muted); }
+  .pos { color:var(--accent); font-weight:600; }
+  /* chips */
+  .chips { display:flex; gap:6px; margin-bottom:10px; }
+  .chip { border:1px solid var(--line); background:var(--panel); padding:2px 10px; border-radius:99px; cursor:pointer; font-size:12px; }
+  .chip.on { background:var(--fg); color:#fff; border-color:var(--fg); }
+  /* panels */
+  .row2 { display:grid; grid-template-columns:1fr 300px; gap:10px; }
+  .panel { background:var(--panel); border:1px solid var(--line); }
+  .panel .hd { padding:6px 10px; border-bottom:1px solid var(--line); font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); display:flex; justify-content:space-between; }
+  table { width:100%; border-collapse:collapse; }
+  th { font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--panel); }
+  td { padding:4px 8px; border-bottom:1px solid #eee; white-space:nowrap; }
+  tr.cursor td { background:color-mix(in srgb, var(--accent) 12%, white); border-left:3px solid var(--accent); }
+  tbody tr:hover td { background:#f2f2f2; cursor:pointer; }
+  td.num { text-align:right; }
+  .w { color:var(--accent); font-weight:700; } .l { color:#999; }
+  .tbleg { margin-top:12px; }
+  /* detail */
+  .detail { padding:10px; font-size:12px; }
+  .detail h3 { font-size:13px; margin-bottom:2px; }
+  .detail .dim { color:var(--muted); margin-bottom:8px; }
+  .games { display:flex; gap:4px; flex-wrap:wrap; margin:6px 0 10px; }
+  .games span { border:1px solid var(--line); padding:2px 6px; font-size:11px; }
+  .bar { height:6px; background:#eee; margin:4px 0 10px; position:relative; }
+  .bar i { position:absolute; inset:0 auto 0 0; background:var(--accent); }
+  svg text { font-family:ui-monospace,monospace; }
+  .hint { margin-top:10px; font-size:11px; color:var(--muted); }
+  kbd { border:1px solid var(--line); border-bottom-width:2px; border-radius:3px; padding:0 4px; font-size:10px; background:var(--panel); }
+</style>
+</head>
+<body>
+<div id="app">
+  <nav>
+    <div class="logo">mytt<b>-web</b></div>
+    <a href="#" data-v="0" class="active"><span class="key mono">1</span> Übersicht</a>
+    <a href="#" data-v="1"><span class="key mono">2</span> Spiele</a>
+    <a href="#" data-v="2"><span class="key mono">3</span> Head-to-Head</a>
+    <div class="foot">Volker S.<br>TTC Grünwald 1958<br><span style="color:#e8590c">● sync 05.12. 10:40</span></div>
+  </nav>
+  <main>
+    <div class="kpis">
+      <div class="kpi"><div class="lbl">TTR aktuell</div><div class="val mono">1627</div><div class="sub">QTTR 13.11.2026</div></div>
+      <div class="kpi"><div class="lbl">Δ Saison</div><div class="val mono pos">+34</div><div class="sub">2025/26</div></div>
+      <div class="kpi"><div class="lbl">Bilanz</div><div class="val mono">23:11</div><div class="sub">67,6 %</div></div>
+      <div class="kpi"><div class="lbl">Max TTR</div><div class="val mono">1689</div><div class="sub">Nov 2023</div></div>
+      <div class="kpi"><div class="lbl">Gegner-Ø</div><div class="val mono">1618</div><div class="sub">Saison</div></div>
+    </div>
+    <div class="chips" id="seasons"></div>
+    <div id="views">
+      <section data-view="0">
+        <div class="row2">
+          <div class="panel"><div class="hd"><span>TTR-Verlauf</span><span>2008 → heute</span></div>
+            <div style="padding:8px"><svg id="chart" viewBox="0 0 600 180" width="100%"></svg></div>
+          </div>
+          <div class="panel tbleg"><div class="hd"><span>Tabelle</span><span>Kreisliga A St.2</span></div>
+            <table id="league"></table>
+          </div>
+        </div>
+      </section>
+      <section data-view="1" hidden>
+        <div class="row2">
+          <div class="panel"><div class="hd"><span>Spiele</span><span class="mono" id="mcount"></span></div>
+            <table id="mt"><thead><tr><th></th><th>Datum</th><th>Wettbew.</th><th>Gegner</th><th class="num">TTR</th><th>Sätze</th><th>Δ</th></tr></thead><tbody></tbody></table>
+          </div>
+          <div class="panel"><div class="hd"><span>Detail</span><span class="mono">j / k</span></div><div class="detail" id="md"></div></div>
+        </div>
+      </section>
+      <section data-view="2" hidden>
+        <div class="row2">
+          <div class="panel"><div class="hd"><span>Gegner</span><span>Suche → 5 Treffer</span></div>
+            <table id="opp"></table>
+          </div>
+          <div class="panel"><div class="hd"><span>H2H</span><span class="mono" id="h2hbal"></span></div><div class="detail" id="h2hd"></div></div>
+        </div>
+      </section>
+    </div>
+    <div class="hint"><kbd>1</kbd–<kbd>3</kbd> Ansicht · <kbd>j</kbd>/<kbd>k</kbd> Zeile · <kbd>S</kbd> Saison</div>
+  </main>
+</div>
+<script>
+const DATA={
+ player:{name:"Volker Steiner",club:"TTC Grünwald 1958",verband:"WTTV",ttr:1627,maxTtr:1689},
+ curve:[[2008.25,1318],[2008.5,1332],[2008.75,1347],[2009,1361],[2009.5,1355],[2010,1372],[2010.5,1389],[2011,1401],[2011.5,1396],[2012,1410],[2012.5,1428],[2013,1441],[2013.5,1455],[2014,1470],[2014.5,1462],[2015,1478],[2015.5,1491],[2016,1503],[2016.5,1495],[2017,1512],[2017.5,1520],[2018,1534],[2018.5,1541],[2019,1556],[2019.5,1562],[2020,1570],[2021,1581],[2021.5,1588],[2022,1602],[2022.5,1595],[2023,1610],[2023.5,1624],[2024,1617],[2024.5,1627],[2025,1635],[2025.5,1642],[2026,1631],[2026.5,1627]],
+ league:{name:"Kreisliga A, Staffel 2",rows:[[1,"TTC Grünwald 1958 II",10,26,"36:24"],[2,"Post SV Ratingstadt",10,24,"34:26"],[3,"TuS Niederelk 1910",10,20,"30:30"],[4,"SV Blau-Weiß Walsum 04",10,18,"28:32"],[5,"DJK Teutonia St. Tönis",10,16,"27:33"],[6,"SC Kleve 63 III",10,12,"22:38"]]},
+ matches:[
+  {d:"30.11.25",c:"Kreisliga A",o:"Meixner, Jens",t:1598,s:"3:1",w:1,g:"11:7 9:11 11:5 11:9",Δ:+6},
+  {d:"23.11.25",c:"Kreisliga A",o:"Hollunder, Kai",t:1702,s:"1:3",w:0,g:"11:9 6:11 8:11 9:11",Δ:-8},
+  {d:"16.11.25",c:"Pokal",o:"Brandt, Nils",t:1661,s:"3:2",w:1,g:"9:11 11:8 11:6 7:11 11:7",Δ:+7},
+  {d:"09.11.25",c:"Kreisliga A",o:"Kowalski, Tim",t:1544,s:"3:0",w:1,g:"11:6 11:8 11:9",Δ:+4},
+  {d:"02.11.25",c:"Kreisliga A",o:"Vogt, Markus",t:1633,s:"2:3",w:0,g:"11:8 9:11 11:6 8:11 7:11",Δ:-6},
+  {d:"26.10.25",c:"Kreisliga A",o:"Schmitt, Lukas",t:1571,s:"3:1",w:1,g:"11:9 8:11 11:7 11:5",Δ:+5},
+  {d:"19.10.25",c:"Turnier",o:"Nguyen, Minh",t:1745,s:"0:3",w:0,g:"7:11 9:11 8:11",Δ:-2},
+  {d:"12.10.25",c:"Kreisliga A",o:"Berger, Felix",t:1619,s:"3:2",w:1,g:"11:6 9:11 11:13 11:8 11:9",Δ:+6},
+  {d:"05.10.25",c:"Kreisliga A",o:"Meixner, Jens",t:1594,s:"3:0",w:1,g:"11:8 11:5 11:9",Δ:+6},
+  {d:"28.09.25",c:"Pokal",o:"Dahm, Robert",t:1688,s:"2:3",w:0,g:"11:7 8:11 11:9 6:11 8:11",Δ:-5},
+  {d:"21.09.25",c:"Kreisliga A",o:"Kowalski, Tim",t:1549,s:"3:1",w:1,g:"11:5 11:9 8:11 11:7",Δ:+5},
+  {d:"14.09.25",c:"Kreisliga A",o:"Vogt, Markus",t:1629,s:"3:2",w:1,g:"9:11 11:7 11:9 6:11 11:8",Δ:+6},
+  {d:"07.09.25",c:"Kreisliga A",o:"Schmitt, Lukas",t:1566,s:"3:0",w:1,g:"11:7 11:6 11:8",Δ:+5},
+  {d:"31.08.25",c:"Turnier",o:"Walter, Jonas",t:1652,s:"1:3",w:0,g:"11:9 7:11 9:11 8:11",Δ:-4},
+  {d:"24.08.25",c:"Kreisliga A",o:"Berger, Felix",t:1614,s:"3:1",w:1,g:"11:8 11:6 9:11 11:9",Δ:+6},
+  {d:"17.08.25",c:"Kreisliga A",o:"Hollunder, Kai",t:1698,s:"2:3",w:0,g:"11:9 9:11 11:7 7:11 8:11",Δ:-5},
+  {d:"10.08.25",c:"Kreisliga A",o:"Meixner, Jens",t:1590,s:"3:2",w:1,g:"11:9 8:11 11:7 9:11 11:6",Δ:+7},
+  {d:"03.08.25",c:"Kreisliga A",o:"Kowalski, Tim",t:1554,s:"3:0",w:1,g:"11:4 11:9 11:6",Δ:+4},
+  {d:"27.07.25",c:"Pokal",o:"Brandt, Nils",t:1655,s:"1:3",w:0,g:"9:11 11:8 6:11 10:12",Δ:-5},
+  {d:"20.07.25",c:"Kreisliga A",o:"Dahm, Robert",t:1684,s:"3:2",w:1,g:"11:9 9:11 11:7 8:11 12:10",Δ:+9},
+ ],
+ opps:[
+  {o:"Meixner, Jens",c:"Post SV Ratingstadt",t:1598,n:14,bal:"9:5"},
+  {o:"Brandt, Nils",c:"TuS Niederelk 1910",t:1661,n:11,bal:"6:5"},
+  {o:"Kowalski, Tim",c:"SC Kleve 63 III",t:1544,n:12,bal:"10:2"},
+  {o:"Vogt, Markus",c:"DJK Teutonia St. Tönis",t:1633,n:9,bal:"4:5"},
+  {o:"Hollunder, Kai",c:"SV Blau-Weiß Walsum 04",t:1702,n:8,bal:"3:5"},
+ ]
+};
+/* seasons chips */
+const seasons=["2025/26","2024/25","2023/24"];let season=0;
+const chipbox=document.getElementById("seasons");
+seasons.forEach((s,i)=>{const b=document.createElement("button");b.className="chip"+(i==0?" on":"");b.textContent=s;
+ b.onclick=()=>{season=i;[...chipbox.children].forEach((c,j)=>c.classList.toggle("on",j==i));render();};chipbox.appendChild(b);});
+/* views */
+const links=[...document.querySelectorAll("nav a")],secs=[...document.querySelectorAll("section[data-view]")];let view=0;
+function setView(v){view=v;links.forEach((a,i)=>a.classList.toggle("active",i==v));secs.forEach((s,i)=>s.hidden=i!=v);}
+links.forEach(a=>a.onclick=e=>{e.preventDefault();setView(+a.dataset.v);});
+/* chart */
+function drawChart(){const c=document.getElementById("chart");const pts=DATA.curve;const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+ const x0=Math.min(...xs),x1=Math.max(...xs),y0=1280,y1=1720;
+ const X=v=>30+(v-x0)/(x1-x0)*540,Y=v=>160-(v-y0)/(y1-y0)*140;
+ const d=pts.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+" "+Y(p[1]).toFixed(1)).join(" ");
+ c.innerHTML=`<line x1="30" y1="20" x2="30" y2="160" stroke="#ddd"/><line x1="30" y1="160" x2="570" y2="160" stroke="#ddd"/>
+ <text x="4" y="24" font-size="10" fill="#999">1700</text><text x="4" y="160" font-size="10" fill="#999">1300</text>
+ <line x1="30" y1="${Y(1627)}" x2="570" y2="${Y(1627)}" stroke="#e8590c" stroke-dasharray="3 4" opacity=".5"/>
+ <path d="${d}" fill="none" stroke="#e8590c" stroke-width="2"/>
+ <circle cx="${X(pts.at(-1)[0])}" cy="${Y(1627)}" r="3.5" fill="#e8590c"/>
+ <text x="${X(pts.at(-1)[0])-8}" y="${Y(1627)-10}" font-size="11" fill="#1a1a1a" text-anchor="end" font-weight="600">1627</text>
+ <text x="30" y="175" font-size="10" fill="#999">2008</text><text x="560" y="175" font-size="10" fill="#999">2026</text>`;}
+/* league table */
+document.getElementById("league").innerHTML="<thead><tr><th>#</th><th>Team</th><th class='num'>Sp</th><th class='num'>Pkt</th></tr></thead><tbody>"+
+ DATA.league.rows.map(r=>`<tr><td class="mono">${r[0]}</td><td>${r[1]}${r[0]==1?' <span class="pos">●</span>':''}</td><td class="num mono">${r[2]}</td><td class="num mono"><b>${r[3]}</b></td></tr>`).join("")+"</tbody>";
+/* matches + j/k cursor */
+let sel=0;
+function renderMatches(){const tb=document.querySelector("#mt tbody");
+ tb.innerHTML=DATA.matches.map((m,i)=>`<tr data-i="${i}" class="${i==sel?"cursor":""}"><td class="mono ${m.w?"w":"l"}">${m.w?"S":"N"}</td><td class="mono">${m.d}</td><td>${m.c}</td><td>${m.o}</td><td class="num mono">${m.t}</td><td class="num mono"><b>${m.s}</b></td><td class="num mono ${m.Δ>0?"pos":""}">${m.Δ>0?"+":""}${m.Δ}</td></tr>`).join("");
+ document.getElementById("mcount").textContent=DATA.matches.length+" Spiele · Saison "+seasons[season];
+ tb.querySelectorAll("tr").forEach(tr=>tr.onclick=()=>{sel=+tr.dataset.i;renderMatches();renderDetail();});
+ renderDetail();}
+function renderDetail(){const m=DATA.matches[sel];document.getElementById("md").innerHTML=
+ `<h3>${m.o}</h3><div class="dim">${m.c} · ${m.d} · Gegner-TTR ${m.t}</div>
+  <div class="mono" style="font-size:18px"><b>${m.s}</b> <span class="${m.w?"w":"l"}">(${m.w?"Sieg":"Niederlage"} ${m.Δ>0?"+":""}${m.Δ})</span></div>
+  <div class="games">${m.g.split(" ").map(g=>`<span class="mono">${g}</span>`).join("")}</div>
+  <div class="dim">erwartet: 68,2 % ·own TTR 1627</div>`;}
+/* h2h */
+document.getElementById("opp").innerHTML="<thead><tr><th>Gegner</th><th>Verein</th><th class='num'>TTR</th><th class='num'>Spiele</th><th class='num'>Bilanz</th></tr></thead><tbody>"+
+ DATA.opps.map(o=>`<tr><td>${o.o}</td><td>${o.c}</td><td class="num mono">${o.t}</td><td class="num mono">${o.n}</td><td class="num mono"><b>${o.bal}</b></td></tr>`).join("");
+document.getElementById("h2hbal").textContent="9:5";
+const h2hm=DATA.matches.filter(m=>m.o.startsWith("Meixner"));
+document.getElementById("h2hd").innerHTML=`<h3>Meixner, Jens</h3><div class="dim">Post SV Ratingstadt · TTR 1598</div>
+ <div class="bar"><i style="width:64%"></i></div>
+ <div class="mono" style="font-size:16px"><b>9:5</b> Siege</div><div style="height:6px"></div>
+ <table>${h2hm.map(m=>`<tr><td class="mono">${m.d}</td><td class="num mono"><b>${m.s}</b></td><td class="num mono ${m.w?"w":"l"}">${m.w?"S":"N"}</td></tr>`).join("")}</table>`;
+/* keys */
+document.addEventListener("keydown",e=>{
+ if(e.key>="1"&&e.key<="3")setView(+e.key-1);
+ else if((e.key=="j")&&view==1){sel=Math.min(sel+1,DATA.matches.length-1);renderMatches();}
+ else if((e.key=="k")&&view==1){sel=Math.max(sel-1,0);renderMatches();}
+ else if(e.key=="S"){season=(season+1)%seasons.length;[...chipbox.children].forEach((c,i)=>c.classList.toggle("on",i==season));render();}});
+function render(){drawChart();}
+drawChart();renderMatches();
+</script>
+</body>
+</html>
