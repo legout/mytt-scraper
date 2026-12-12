@@ -22,7 +22,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from .config import HISTORY_ENDPOINT
-from .http_client import MyTTHttpClient
+from .http_client import MyTTHttpClient, RateLimited, shared_client
 
 # Initial walk step. Bisection handles any over-cap windows automatically.
 DEFAULT_WINDOW_DAYS = 92
@@ -109,7 +109,7 @@ class HistoryFetcher:
         verbose: bool = True,
         cooldown_seconds: int = 30,
     ) -> None:
-        self.client = client or MyTTHttpClient()
+        self.client = client or shared_client()
         self.window_days = window_days
         self.max_depth = max_depth
         self.verbose = verbose
@@ -119,18 +119,15 @@ class HistoryFetcher:
     async def _fetch_window(self, w_start: date, w_end: date) -> dict[str, Any]:
         """Fetch one window via the guarded client (captcha detection active).
 
-        Retries with escalating cooldowns if mytt rate-limits mid-walk.
-        Raises CaptchaBlocked only after retries are exhausted.
+        Retries with escalating cooldowns if mytt rate-limits mid-walk
+        (429 -> RateLimited, 403 -> CaptchaBlocked). Raises only after
+        retries are exhausted; SessionExpired propagates immediately.
         """
         import asyncio
 
         from .http_client import CaptchaBlocked
 
-        url = (
-            f"{HISTORY_ENDPOINT}?show=everything&sub=history"
-            f"&from={w_start.isoformat()}&until={w_end.isoformat()}"
-            f"&_data=routes%2F%24"
-        )
+        url = HISTORY_ENDPOINT.format(start=w_start.isoformat(), end=w_end.isoformat())
         last_error: Exception | None = None
         attempts = 0
         for attempt in range(3):
@@ -143,11 +140,9 @@ class HistoryFetcher:
                     return parse_history_blob({}, resp.text)
                 status = resp.status_code if resp is not None else "error"
                 if status != 403:
-                    raise RuntimeError(
-                        f"history fetch {w_start}..{w_end} -> {status}"
-                    )
+                    raise RuntimeError(f"history fetch {w_start}..{w_end} -> {status}")
                 last_error = CaptchaBlocked(f"403 on {url}")
-            except CaptchaBlocked as e:
+            except (CaptchaBlocked, RateLimited) as e:
                 last_error = e
 
             cooldown = self.cooldown_seconds * (attempt + 1)
@@ -217,8 +212,9 @@ class HistoryFetcher:
             embedded = sum(len(ev.get("match") or []) for ev in events)
             print(
                 f"✓ {len(events)} unique events | {embedded}/{claimed} matches "
-                f"with full detail ({100 * embedded / claimed:.0f}%)" if claimed else
-                f"✓ {len(events)} unique events | no matches recorded"
+                f"with full detail ({100 * embedded / claimed:.0f}%)"
+                if claimed
+                else f"✓ {len(events)} unique events | no matches recorded"
             )
         return events
 
@@ -248,6 +244,8 @@ async def fetch_history_range(
     )
 
 
-def fetch_history_range_sync(start: str, end: str, **kwargs: Any) -> list[dict[str, Any]]:
+def fetch_history_range_sync(
+    start: str, end: str, **kwargs: Any
+) -> list[dict[str, Any]]:
     """Sync wrapper around :func:`fetch_history_range`."""
     return asyncio.run(fetch_history_range(start, end, **kwargs))

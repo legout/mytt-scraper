@@ -19,6 +19,7 @@ import asyncio
 import json
 from typing import Any
 
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 from playwright.async_api import async_playwright
 
 from ..config import BROWSER_CONTEXT, LOGIN_URL
@@ -45,9 +46,12 @@ async def _wait_for_captcha_solution(page: Any, timeout_s: int) -> bool:
             """() => {
                 const sol = document.querySelector('input[name="captcha"]');
                 const clicked = document.querySelector('input[name="captcha_clicked"]');
+                const has_widget = !!document.querySelector('.private-captcha');
                 return {
-                    has_widget: !!document.querySelector('.private-captcha'),
-                    solved: !sol || (sol.value && sol.value.length > 0),
+                    has_widget,
+                    // the solution input only appears once the PoW is done
+                    // (verified 2026-12): a missing input means "not yet"
+                    solved: has_widget ? !!(sol && sol.value) : true,
                     clicked: !clicked || clicked.value === 'true',
                 };
             }"""
@@ -186,6 +190,21 @@ async def login_with_playwright(
             # React-router hydration: the private-captcha web component mounts late.
             await page.wait_for_selector("form input[name='email']", timeout=15000)
 
+            # The cookie-consent overlay (since 2026-12) sits on top of the login
+            # modal: a click on the captcha widget lands on the overlay and the
+            # page re-renders without the form. Reject all, then reload.
+            # The banner is injected a few seconds after the form appears.
+            reject = page.get_by_role("button", name="Alles ablehnen").first
+            try:
+                await reject.wait_for(state="visible", timeout=8000)
+            except PlaywrightTimeout:
+                reject = None  # no banner (consent cookie already set)
+            if reject is not None:
+                await reject.click()
+                await page.wait_for_timeout(1500)
+                await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30000)
+                await page.wait_for_selector("form input[name='email']", timeout=15000)
+
             print("Filling credentials and focusing form (starts captcha PoW)...")
             await page.fill("form input[name='email']", username)
             await page.fill("form input[name='password']", password)
@@ -198,7 +217,8 @@ async def login_with_playwright(
                 return None
 
             print("Captcha solved, submitting...")
-            await page.click("form button[type='submit']")
+            # the form has two submit buttons (Einloggen / Registrieren)
+            await page.locator("form button[type='submit']", has_text="Einloggen").click()
 
             # After submit the SPA briefly bounces through
             # /?status=unauthenticated before client-rerouting to /community

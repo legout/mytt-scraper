@@ -161,9 +161,7 @@ class HeadToHeadScreen(Screen):
         for m in sorted(h2h.matches, key=lambda m: m.date, reverse=True):
             verdict = "[green]WIN[/]" if m.won else "[red]LOSS[/]"
             games = "  ".join(f"{g.own}:{g.other}" for g in m.games)
-            table.add_row(
-                m.date.strftime("%d.%m.%Y"), m.kind, m.result, verdict, games
-            )
+            table.add_row(m.date.strftime("%d.%m.%Y"), m.kind, m.result, verdict, games)
         emoji = "🏆" if h2h.wins > h2h.losses else "😬"
         self._update_status(
             f"{emoji} Balance vs {len(h2h.matches)} matches: "
@@ -217,8 +215,11 @@ class MatchDetailScreen(Screen):
                 games_parts.append(f"{go}:{gt}")
             games = "  ".join(games_parts) or "—"
             table.add_row(
-                f"{verdict}", str(m.get("other_person_name", "?")),
-                f"{o}:{t}", games, str(m.get("other_ttr", "?")),
+                f"{verdict}",
+                str(m.get("other_person_name", "?")),
+                f"{o}:{t}",
+                games,
+                str(m.get("other_ttr", "?")),
                 key=str(i),
             )
 
@@ -280,7 +281,8 @@ class HistoryScreen(Screen):
             return
         try:
             ev = next(
-                e for e in self._events
+                e
+                for e in self._events
                 if str(e.get("event_id")) == str(event.row_key.value)
             )
         except StopIteration:
@@ -312,11 +314,8 @@ class HistoryScreen(Screen):
         self.query_one("#history-status", Static).update(msg)
 
     def _start_fetch(self) -> None:
-        import asyncio
-
         from ..config import HISTORY_ENDPOINT
-        from ..history import parse_history_blob, merge_histories, even_windows
-        from ..http_client import CaptchaBlocked
+        from ..history import even_windows, merge_histories, parse_history_blob
 
         f_in = self.query_one("#history-from", Input)
         t_in = self.query_one("#history-to", Input)
@@ -330,7 +329,9 @@ class HistoryScreen(Screen):
             return
 
         btn.disabled = True
-        self._update_status("[yellow]⏳ Fetching history (this walks date windows — may take minutes)...[/]")
+        self._update_status(
+            "[yellow]⏳ Fetching history (this walks date windows — may take minutes)...[/]"
+        )
 
         scraper = self.app.get_scraper()
         if not scraper.session.cookies:
@@ -352,21 +353,13 @@ class HistoryScreen(Screen):
             client = scraper.http_client()
             parts = []
             for w_start, w_end in even_windows(s, e, 92):
-                url = (
-                    f"https://www.mytischtennis.de/rankings/ttr-historie"
-                    f"?show=everything&match-filter=all"
-                    f"&from={w_start.isoformat()}&until={w_end.isoformat()}"
-                    f"&_data=routes%2F%24"
+                url = HISTORY_ENDPOINT.format(start=w_start.isoformat(), end=w_end.isoformat())
+                resp = await client.request(
+                    url, description=f"history {w_start}..{w_end}"
                 )
-                await client._throttle()
-                async with client._client:
-                    from fastreq import ReturnType
-
-                    resp = await client._client.request(
-                        url, return_type=ReturnType.RESPONSE
-                    )
-                if resp.status_code != 200:
-                    raise RuntimeError(f"history {w_start}..{w_end} -> {resp.status_code}")
+                if resp is None or resp.status_code != 200:
+                    status = resp.status_code if resp is not None else "transport error"
+                    raise RuntimeError(f"history {w_start}..{w_end} -> {status}")
                 parts.append(parse_history_blob({}, resp.text))
             events = merge_histories(parts)
             # sort newest first for display
@@ -489,8 +482,10 @@ class StatsScreen(Screen):
 
             hs = home_away_split(ev_dicts)
             lines.append("[bold]Home/Away[/]")
-            lines.append(f"🏠 {hs['home']}   ✈ {hs['away']}"
-                         + (f"   ? {hs['unknown']}" if hs["unknown"] else ""))
+            lines.append(
+                f"🏠 {hs['home']}   ✈ {hs['away']}"
+                + (f"   ? {hs['unknown']}" if hs["unknown"] else "")
+            )
 
             seasons = season_ttr_deltas(ev_dicts)
             if seasons:

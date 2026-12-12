@@ -98,6 +98,10 @@ def test_fetch_bisects_on_truncation():
     )
     by_id = {e["event_id"]: e for e in events}
     assert set(by_id) == {1, 2}
+    # window URLs are well-formed: one query string, real dates filled in
+    first_url = client.request.call_args_list[0].args[0]
+    assert first_url.count("?") == 1 and "{" not in first_url
+    assert "from=2008-01-01" in first_url
     # event 1 came from the bisection re-fetch with ALL matches embedded
     assert len(by_id[1]["match"]) == 3
 
