@@ -101,27 +101,22 @@ async def fetch_head_to_head(
     """
     import json
 
-    from fastreq import ReturnType
+    from .http_client import shared_client
 
-    own_client = client is None
-    if own_client:
-        client = MyTTHttpClient()
-
-    await client._throttle()
-    async with client._client:
-        resp = await client._client.request(
-            HEAD_TO_HEAD_ENDPOINT,
-            method="POST",
-            data={"other_user": other_user},
-            headers={
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Referer": f"{BASE_URL}/community/external-profile",
-            },
-            return_type=ReturnType.RESPONSE,
-        )
-
-    if resp.status_code != 200:
-        raise RuntimeError(f"head-to-head API returned {resp.status_code}")
+    client = client or shared_client()
+    resp = await client.request(
+        HEAD_TO_HEAD_ENDPOINT,
+        method="POST",
+        data={"other_user": other_user},
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Referer": f"{BASE_URL}/community/external-profile",
+        },
+        description=f"head-to-head vs {other_user}",
+    )
+    if resp is None or resp.status_code != 200:
+        status = resp.status_code if resp is not None else "error"
+        raise RuntimeError(f"head-to-head API returned {status}")
     return parse_head_to_head(json.loads(resp.text))
 
 
@@ -131,47 +126,32 @@ async def resolve_person_id(
 ) -> list[tuple[str, str, str]]:
     """Search players by name; return (NU person_id, name, club) candidates.
 
-    The search API's own ``person_id`` is a DIFFERENT id space (useless for
-    H2H); the NU id must be fetched from each candidate's external profile
-    (``person_id`` field in the payload metadata).
+    The search API returns the NU id directly as ``internal_id`` (verified
+    live 2026-12) — no profile hops needed. The search API's own
+    ``person_id`` is a DIFFERENT id space (useless for H2H).
     """
-    import json
-    import re
+    from .http_client import shared_client
 
-    from fastreq import ReturnType
+    client = client or shared_client()
+    resp = await client.request(
+        SEARCH_PLAYERS_ENDPOINT,
+        method="POST",
+        data={"query": name, "page": "1", "pagesize": "20"},
+        description=f"resolve person id '{name}'",
+    )
+    if resp is None or resp.status_code != 200:
+        status = resp.status_code if resp is not None else "error"
+        raise RuntimeError(f"player search returned {status}")
 
-    own_client = client is None
-    if own_client:
-        client = MyTTHttpClient()
-
-    await client._throttle()
-    async with client._client:
-        resp = await client._client.request(
-            SEARCH_PLAYERS_ENDPOINT,
-            method="POST",
-            data={"query": name, "page": "1", "pagesize": "20"},
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            return_type=ReturnType.RESPONSE,
-        )
-    if resp.status_code != 200:
-        raise RuntimeError(f"player search returned {resp.status_code}")
-
-    results = json.loads(resp.text).get("results", []) or []
     out: list[tuple[str, str, str]] = []
-    for item in results[:5]:  # cap profile hops at 5 for politeness
-        external_id = item.get("external_id") or ""
-        full = f"{item.get('lastname', '')}, {item.get('firstname', '')}"
-        club = item.get("club_name") or ""
-        if not external_id:
-            continue
-        await client._throttle()
-        async with client._client:
-            prof = await client._client.request(
-                f"{BASE_URL}/community/external-profile"
-                f"?user-id={external_id}&show=everything&_data=routes%2F%24",
-                return_type=ReturnType.RESPONSE,
+    for item in (resp.json_data or {}).get("results", []) or []:
+        internal = str(item.get("internal_id") or "")
+        if internal.startswith("NU"):
+            out.append(
+                (
+                    internal[2:],
+                    f"{item.get('lastname', '')}, {item.get('firstname', '')}",
+                    item.get("club_name") or "",
+                )
             )
-        m = re.search(r'"person_id":"NU(\d+)"', prof.text)
-        if m:
-            out.append((m.group(1), full, club))
-    return out
+    return out[:5]  # cap UI candidate list

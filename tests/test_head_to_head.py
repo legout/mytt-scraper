@@ -14,7 +14,12 @@ from mytt_scraper.head_to_head import Game, HeadToHeadMatch, parse_head_to_head
 REAL_PAYLOAD = {
     "data": [
         {
-            "sets": [{"own": 12, "other": 10}, {"own": 11, "other": 7}, {"own": 7, "other": 11}, {"own": 11, "other": 5}],
+            "sets": [
+                {"own": 12, "other": 10},
+                {"own": 11, "other": 7},
+                {"own": 7, "other": 11},
+                {"own": 11, "other": 5},
+            ],
             "type": "meeting",
             "points": {"own": 1, "other": 0},
             "scheduled": "2008-02-02 18:00:00",
@@ -22,7 +27,11 @@ REAL_PAYLOAD = {
             "formattedScheduled": "02.02.2008",
         },
         {
-            "sets": [{"own": 5, "other": 11}, {"own": 10, "other": 12}, {"own": 4, "other": 11}],
+            "sets": [
+                {"own": 5, "other": 11},
+                {"own": 10, "other": 12},
+                {"own": 4, "other": 11},
+            ],
             "type": "tournament",
             "points": {"own": 0, "other": 1},
             "scheduled": "2015-06-01 20:30:00",
@@ -30,7 +39,12 @@ REAL_PAYLOAD = {
             "formattedScheduled": "01.06.2015",
         },
         {
-            "sets": [{"own": 5, "other": 11}, {"own": 11, "other": 9}, {"own": 9, "other": 11}, {"own": 7, "other": 11}],
+            "sets": [
+                {"own": 5, "other": 11},
+                {"own": 11, "other": 9},
+                {"own": 9, "other": 11},
+                {"own": 7, "other": 11},
+            ],
             "type": "tournament",
             "scheduled": "2016-08-19 20:30:00",
             "set_points": {"own": 1, "other": 3},
@@ -69,8 +83,11 @@ def test_parse_empty_and_malformed():
 
 def test_match_dataclass():
     m = HeadToHeadMatch(
-        date=datetime(2020, 1, 1), kind="meeting",
-        own_sets=3, other_sets=2, games=[Game(11, 9)],
+        date=datetime(2020, 1, 1),
+        kind="meeting",
+        own_sets=3,
+        other_sets=2,
+        games=[Game(11, 9)],
     )
     assert m.won is True
     assert m.result == "3:2"
@@ -83,15 +100,38 @@ def test_fetch_uses_client_and_parses():
 
     client = MagicMock()
     fake = MagicMock(status_code=200, text='{"data": []}')
-    client._client.request = AsyncMock(return_value=fake)
-    # _client as async context manager
-    client._client.__aenter__ = AsyncMock(return_value=client._client)
-    client._client.__aexit__ = AsyncMock(return_value=False)
-    client._throttle = AsyncMock()
+    client.request = AsyncMock(return_value=fake)
 
     h2h = asyncio.run(fetch_head_to_head("1031817", client=client))
     assert h2h.matches == []
-    # called with form-encoded other_user
-    call = client._client.request.call_args
+    # called with form-encoded other_user via the public request path
+    call = client.request.call_args
     assert call.kwargs["data"] == {"other_user": "1031817"}
     assert call.kwargs["method"] == "POST"
+    assert "Referer" in call.kwargs["headers"]
+
+
+def test_resolve_person_id_uses_internal_id():
+    import asyncio
+
+    from mytt_scraper.head_to_head import resolve_person_id
+
+    client = MagicMock()
+    fake = MagicMock(status_code=200)
+    fake.json_data = {
+        "results": [
+            {
+                "lastname": "Qiu",
+                "firstname": "Dang",
+                "internal_id": "NU7535",
+                "club_name": "Borussia Düsseldorf",
+                "person_id": 344349,
+            },
+            {"lastname": "NoId", "firstname": "X", "internal_id": None},
+        ]
+    }
+    client.request = AsyncMock(return_value=fake)
+
+    out = asyncio.run(resolve_person_id("Qiu", client=client))
+    # NU prefix stripped; items without internal_id are skipped
+    assert out == [("7535", "Qiu, Dang", "Borussia Düsseldorf")]

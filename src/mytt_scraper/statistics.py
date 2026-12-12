@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from .config import TTR_SUMMARY_ENDPOINT
-from .http_client import MyTTHttpClient
+from .http_client import MyTTHttpClient, shared_client
 
 
 @dataclass(frozen=True)
@@ -46,11 +46,7 @@ async def fetch_ttr_summary(client: MyTTHttpClient | None = None) -> TtrSummary:
     """Fetch the TTR summary for the session player (requires stored session)."""
     import json
 
-    own_client = client is None
-    if own_client:
-        client = MyTTHttpClient()
-
-    resp = await client.get(TTR_SUMMARY_ENDPOINT, "ttr summary")
+    resp = await (client or shared_client()).get(TTR_SUMMARY_ENDPOINT, "ttr summary")
     if resp is None or resp.status_code != 200:
         status = resp.status_code if resp is not None else "error"
         raise RuntimeError(f"ttr-summary returned {status}")

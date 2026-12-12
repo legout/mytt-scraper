@@ -14,7 +14,7 @@ from .config import (
     OWN_PROFILE_ENDPOINT,
     TABLES_DIR_NAME,
 )
-from .http_client import MyTTHttpClient
+from .http_client import MyTTHttpClient, shared_client
 from .utils import extract_flat_tables as _extract_flat_tables
 from .utils import parse_multipart_json
 from .utils.auth import login
@@ -33,7 +33,13 @@ Backend = Literal["polars", "pandas", "pyarrow"]
 class MyTischtennisScraper:
     """Main scraper class for fetching data from mytischtennis.de"""
 
-    def __init__(self, username: str, password: str, headless: bool = True, tables_dir: Path | None = None):
+    def __init__(
+        self,
+        username: str,
+        password: str,
+        headless: bool = True,
+        tables_dir: Path | None = None,
+    ):
         """
         Initialize the scraper.
 
@@ -71,8 +77,12 @@ class MyTischtennisScraper:
         return self.login()
 
     def http_client(self) -> MyTTHttpClient:
-        """Throttled, TLS-impersonating client seeded with the stored cookies."""
-        return MyTTHttpClient()
+        """Throttled, TLS-impersonating client seeded with the stored cookies.
+
+        Process-wide shared instance: one throttle budget and one identity,
+        rebuilt automatically when a re-login refreshes the stored session.
+        """
+        return shared_client()
 
     def fetch_data(self, url: str, description: str):
         """
@@ -90,6 +100,8 @@ class MyTischtennisScraper:
 
         Raises:
             CaptchaBlocked: if mytt serves a captcha/challenge page.
+            RateLimited: on HTTP 429 (Retry-After in the message).
+            SessionExpired: on a 200 response carrying mytt's auth-error body.
         """
         import asyncio
 
@@ -161,7 +173,9 @@ class MyTischtennisScraper:
         url = EXTERNAL_PROFILE_ENDPOINT.format(user_id=user_id)
         return self.fetch_data(url, f"External profile (user-id: {user_id})")
 
-    def extract_and_save_tables(self, data: dict[str, Any], remaining: str = None, prefix: str = '') -> None:
+    def extract_and_save_tables(
+        self, data: dict[str, Any], remaining: str = None, prefix: str = ""
+    ) -> None:
         """
         Extract all flat tables from the response data.
 
@@ -174,38 +188,43 @@ class MyTischtennisScraper:
             print("No data to extract tables from")
             return
 
-        print(f"\n{'='*60}")
+        print(f"\n{'=' * 60}")
         print(f"Extracting tables{' (prefix: ' + prefix + ')' if prefix else ''}")
-        print(f"{'='*60}\n")
+        print(f"{'=' * 60}\n")
 
         # 1. Club Info
-        if 'pageContent' in data and 'blockLoaderData' in data['pageContent']:
-            block_loader = data['pageContent']['blockLoaderData']
+        if "pageContent" in data and "blockLoaderData" in data["pageContent"]:
+            block_loader = data["pageContent"]["blockLoaderData"]
 
             # Find block with club info
             for block_id, block_data in block_loader.items():
                 if isinstance(block_data, dict):
                     # Club info
-                    if any(field in block_data for field in ['clubNr', 'association', 'season', 'group_name']):
+                    if any(
+                        field in block_data
+                        for field in ["clubNr", "association", "season", "group_name"]
+                    ):
                         extract_club_info_table(block_data, self.tables_dir, prefix)
 
                     # TTR Rankings
-                    if 'clubTtrRanking' in block_data:
+                    if "clubTtrRanking" in block_data:
                         extract_ttr_rankings_table(block_data, self.tables_dir, prefix)
 
                     # League Table
-                    if 'teamLeagueRanking' in block_data:
+                    if "teamLeagueRanking" in block_data:
                         extract_league_table(block_data, self.tables_dir, prefix)
 
         # 2. TTR History (from remaining data)
         if remaining:
             self._extract_ttr_history(remaining, prefix)
 
-        print(f"\n{'='*60}")
+        print(f"\n{'=' * 60}")
         print("✓ All tables extracted")
-        print(f"{'='*60}")
+        print(f"{'=' * 60}")
 
-    def extract_flat_tables(self, data: dict[str, Any], remaining: str = None, backend: Backend = "polars") -> dict[str, Any]:
+    def extract_flat_tables(
+        self, data: dict[str, Any], remaining: str = None, backend: Backend = "polars"
+    ) -> dict[str, Any]:
         """
         Extract flat tables from fetched profile data as in-memory objects.
 
@@ -236,7 +255,7 @@ class MyTischtennisScraper:
         """
         return _extract_flat_tables(data, remaining, backend=backend)
 
-    def _extract_ttr_history(self, remaining: str, prefix: str = '') -> None:
+    def _extract_ttr_history(self, remaining: str, prefix: str = "") -> None:
         """
         Extract TTR history from remaining data.
 
@@ -245,13 +264,13 @@ class MyTischtennisScraper:
             prefix: Optional filename prefix
         """
         # The deferred data is in format: data:{"key|data":{"ttr":...,"event":[...]}}
-        if 'data:' not in remaining:
+        if "data:" not in remaining:
             print("No 'data:' prefix found in response")
             return
 
         try:
             # Find data: and extract everything after it
-            data_start = remaining.find('data:') + 5
+            data_start = remaining.find("data:") + 5
             data_str = remaining[data_start:].strip()
 
             # Try to parse the JSON
@@ -259,7 +278,7 @@ class MyTischtennisScraper:
 
             # Look for a key that contains ttr and event data
             for key, value in parsed.items():
-                if isinstance(value, dict) and 'ttr' in value and 'event' in value:
+                if isinstance(value, dict) and "ttr" in value and "event" in value:
                     history = value
                     extract_ttr_history_events_table(history, self.tables_dir, prefix)
                     extract_ttr_history_matches_table(history, self.tables_dir, prefix)
@@ -274,10 +293,16 @@ class MyTischtennisScraper:
                 if nested_match:
                     nested_json = nested_match.group(1)
                     history = json.loads(nested_json)
-                    if 'ttr' in history and 'event' in history:
-                        extract_ttr_history_events_table(history, self.tables_dir, prefix)
-                        extract_ttr_history_matches_table(history, self.tables_dir, prefix)
-                        print(f"✓ Found TTR history with {len(history['event'])} events (alternative parsing)")
+                    if "ttr" in history and "event" in history:
+                        extract_ttr_history_events_table(
+                            history, self.tables_dir, prefix
+                        )
+                        extract_ttr_history_matches_table(
+                            history, self.tables_dir, prefix
+                        )
+                        print(
+                            f"✓ Found TTR history with {len(history['event'])} events (alternative parsing)"
+                        )
                         return
             except Exception as e2:
                 print(f"Alternative parsing also failed: {e2}")
@@ -305,7 +330,9 @@ class MyTischtennisScraper:
 
         return None
 
-    def run_external_profile(self, user_id: str, prefix: str | None = None) -> dict[str, Any] | None:
+    def run_external_profile(
+        self, user_id: str, prefix: str | None = None
+    ) -> dict[str, Any] | None:
         """
         Run the workflow for an external profile.
 
@@ -348,9 +375,9 @@ class MyTischtennisScraper:
         results = {}
 
         for i, user_id in enumerate(user_ids, 1):
-            print(f"\n{'='*60}")
+            print(f"\n{'=' * 60}")
             print(f"Processing profile {i}/{len(user_ids)}: {user_id}")
-            print(f"{'='*60}")
+            print(f"{'=' * 60}")
 
             data = self.run_external_profile(user_id)
             results[user_id] = data
