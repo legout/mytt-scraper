@@ -16,6 +16,7 @@ Explanations in this section are:
 
 - **[System Architecture](architecture.md)** — Playwright login → cookies → requests → extraction pipeline
 - **[Search Feature](search-feature.md)** — Overview of the player search functionality
+- **[Scraping Best Practices](scraping-best-practices.md)** — Verified mytt site facts, politeness rules, and drift detection
 
 ### Data Understanding
 

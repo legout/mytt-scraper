@@ -29,6 +29,7 @@ nav = [
     { "System Architecture" = "explanation/architecture.md" },
     { "Search Feature" = "explanation/search-feature.md" },
     { "In-Memory vs Disk Tables" = "explanation/in-memory-vs-disk-tables.md" },
+    { "Scraping Best Practices" = "explanation/scraping-best-practices.md" },
   ]},
   { "Contributing" = "contributing.md" },
   { "Home" = "index.md" },

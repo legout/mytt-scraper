@@ -132,14 +132,8 @@ A Python scraper tool with TUI for extracting personal table tennis data from my
 - **Library API:** Clean programmatic interface for embedding in other tools
 - **Documentation:** Diátaxis-structured docs with Zensical site generator
 - **Test Coverage:** Core table and query functionality tested
-- **Active Development:** Many tickets resolved; .tf/ knowledge base established
+- **Active Development:** Many tickets resolved
 - **Technical Debt:** Some scraper code tied to specific DOM selectors; may break on site updates
-
-## Baseline Guides
-
-- [Coding Standards](.tf/knowledge/baselines/coding-standards.md)
-- [Testing](.tf/knowledge/baselines/testing.md)
-- [Architecture](.tf/knowledge/baselines/architecture.md)
 
 ## Source-of-Truth References
 

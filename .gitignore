@@ -168,14 +168,8 @@ docker-compose.override.yml
 uv.lock
 
 # =============================================================================
-# PI / TF Internal Workflow Data (IRF)
+# Local runtime data
 # =============================================================================
-.pi/
-.tf/
-.tf-backup/
-.pi-backup/
-.pi-logs/
-.pi-sessions/
 sessions/
 *.session
 active-planning.json
